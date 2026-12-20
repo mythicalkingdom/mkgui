@@ -44,7 +44,7 @@ type
   end;
 
   { ---- a grid of colours, with a choice for none (or automatic) and one for other colours ---- }
-  TPaletteKind = (pkNone, pkColor, pkMore);
+  TPaletteKind = (pkNone, pkColor, pkMore, pkTheme);
 
   TFlatPalette = class(TFlatPopup)
   private
@@ -52,6 +52,10 @@ type
     FKind: TPaletteKind;
     FColor: Cardinal;
     FOnPick: TNotifyEvent;
+    FTheme: array[0..7] of Cardinal;
+    FHasTheme: Boolean;
+    FSlot: Integer;
+    function TopShift: Integer;
     procedure DoRedraw(Sender: TObject; B: TBGRABitmap);
     procedure DoMove(Sender: TObject; Shift: TShiftState; X, Y: Integer);
     procedure DoUp(Sender: TObject; Button: TMouseButton; Shift: TShiftState; X, Y: Integer);
@@ -60,8 +64,13 @@ type
   public
     constructor Create(AOwner: TComponent); override;
     procedure Popup(AForm: TCustomForm; const AnchorScreen: TPoint; const NoneCaption: string);
+    { a row of the colours of a theme above the others (eight, $RRGGBB); picking one gives Kind = pkTheme, its Slot and Color.
+      Without this call there is no such row. }
+    procedure SetThemeColors(const Colors: array of Cardinal);
+    procedure ClearThemeColors;
     property Kind: TPaletteKind read FKind;
-    property Color: Cardinal read FColor;                { $RRGGBB, when Kind = pkColor }
+    property Color: Cardinal read FColor;                { $RRGGBB, when Kind = pkColor or pkTheme }
+    property Slot: Integer read FSlot;                   { 0..7, when Kind = pkTheme }
     property OnPick: TNotifyEvent read FOnPick write FOnPick;
   end;
 
@@ -695,16 +704,44 @@ begin
   OnMouseUp := @DoUp;
 end;
 
-{ 0..27 a colour, 100 the choice for none, 101 more colours }
+procedure TFlatPalette.SetThemeColors(const Colors: array of Cardinal);
+var
+  i: Integer;
+begin
+  FHasTheme := Length(Colors) >= 8;
+  if FHasTheme then
+    for i := 0 to 7 do FTheme[i] := Colors[Low(Colors) + i];
+end;
+
+procedure TFlatPalette.ClearThemeColors;
+begin
+  FHasTheme := False;
+end;
+
+function TFlatPalette.TopShift: Integer;
+begin
+  if FHasTheme then Result := S_(24) + S_(4) + S_(8) else Result := 0;
+end;
+
+{ 0..27 a colour, 100 the choice for none, 101 more colours, 200..207 the colours of the theme }
 function TFlatPalette.CellRect(i: Integer): TRect;
 var
-  c, g, m: Integer;
+  c, g, m, tw: Integer;
 begin
   c := S_(24); g := S_(4); m := S_(8);
+  if i >= 200 then
+  begin
+    tw := (PalCols * c + (PalCols - 1) * g - 7 * g) div 8;
+    Result.Left := m + (i - 200) * (tw + g);
+    Result.Top := m;
+    Result.Right := Result.Left + tw;
+    Result.Bottom := Result.Top + c;
+    Exit;
+  end;
   if i < 100 then
   begin
     Result.Left := m + (i mod PalCols) * (c + g);
-    Result.Top := m + (i div PalCols) * (c + g);
+    Result.Top := TopShift + m + (i div PalCols) * (c + g);
     Result.Right := Result.Left + c;
     Result.Bottom := Result.Top + c;
   end
@@ -712,7 +749,7 @@ begin
   begin
     Result.Left := m;
     Result.Right := Width - m;
-    Result.Top := m + 4 * (c + g) + (i - 100) * S_(30);
+    Result.Top := TopShift + m + 4 * (c + g) + (i - 100) * S_(30);
     Result.Bottom := Result.Top + S_(28);
   end;
 end;
@@ -724,6 +761,8 @@ begin
   Result := -1;
   for i := 0 to 27 do if PtInRect(CellRect(i), Point(X, Y)) then Exit(i);
   for i := 100 to 101 do if PtInRect(CellRect(i), Point(X, Y)) then Exit(i);
+  if FHasTheme then
+    for i := 200 to 207 do if PtInRect(CellRect(i), Point(X, Y)) then Exit(i);
 end;
 
 procedure TFlatPalette.Popup(AForm: TCustomForm; const AnchorScreen: TPoint; const NoneCaption: string);
@@ -735,7 +774,7 @@ begin
   FHover := -1;
   Parent := AForm;
   w := 2 * S_(8) + PalCols * S_(24) + (PalCols - 1) * S_(4);
-  h := 2 * S_(8) + 4 * S_(28) + 2 * S_(30);
+  h := TopShift + 2 * S_(8) + 4 * S_(28) + 2 * S_(30);
   p := AForm.ScreenToClient(AnchorScreen);
   if p.X + w > AForm.ClientWidth then p.X := Max(0, AForm.ClientWidth - w);
   if p.Y + h > AForm.ClientHeight then p.Y := Max(0, AForm.ClientHeight - h);
@@ -767,6 +806,15 @@ begin
     B.RoundRectAntialias(r.Left, r.Top, r.Right, r.Bottom, S_(5), S_(5), Pix(Theme.Line), 1);
     if i = FHover then B.RoundRectAntialias(r.Left - 2, r.Top - 2, r.Right + 2, r.Bottom + 2, S_(6), S_(6), Pix(Theme.Accent), 2);
   end;
+  if FHasTheme then
+    for i := 200 to 207 do
+    begin
+      r := CellRect(i);
+      c := FTheme[i - 200];
+      B.FillRoundRectAntialias(r.Left, r.Top, r.Right, r.Bottom, S_(5), S_(5), BGRA((c shr 16) and $FF, (c shr 8) and $FF, c and $FF));
+      B.RoundRectAntialias(r.Left, r.Top, r.Right, r.Bottom, S_(5), S_(5), Pix(Theme.Line), 1);
+      if i = FHover then B.RoundRectAntialias(r.Left - 2, r.Top - 2, r.Right + 2, r.Bottom + 2, S_(6), S_(6), Pix(Theme.Accent), 2);
+    end;
   for i := 100 to 101 do
   begin
     r := CellRect(i);
@@ -791,6 +839,7 @@ begin
   if FHover < 0 then Exit;
   if FHover = 100 then FKind := pkNone
   else if FHover = 101 then FKind := pkMore
+  else if FHover >= 200 then begin FKind := pkTheme; FSlot := FHover - 200; FColor := FTheme[FSlot]; end
   else begin FKind := pkColor; FColor := PaletteColors[FHover]; end;
   Close;
   if Assigned(FOnPick) then FOnPick(Self);
