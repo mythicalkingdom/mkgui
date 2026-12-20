@@ -9,6 +9,12 @@ interface
 uses
   Classes, SysUtils, Forms, Controls, StdCtrls, ExtCtrls, Dialogs, Graphics, Math, BCButton, uRich, uDocPreview, uTheme, uFlat;
 
+var
+  { a program that has a theme (mkpresent) sets these before it opens the dialog: the colour button then offers the eight
+    colours of the theme first, and a style given one of them keeps following the theme (TCharProps.ColorSlot) }
+  StyleThemeColors: array[0..7] of Cardinal;
+  StyleThemeOn: Boolean = False;
+
 { Edits the styles of Doc and applies them to it (one undoable step). }
 function StyleDialog(Owner: TComponent; Doc: TRichDoc): Boolean;
 { Edits the styles of Doc but does not change it: the new sheet and the renames are returned, for a program whose styles
@@ -36,6 +42,8 @@ type
     FColorBtn, FNewP, FNewC, FDup, FDel: TBCButton;
     FColorClear: TBCButton;
     FColor, FHi: Cardinal;
+    FColorSlot: Integer;             { 0 = its own colour, 1..8 = a colour of the theme (slot + 1) }
+    FPal: TFlatPalette;
     FHasColor, FHasHi: Boolean;
     FHiSwatch: TPanel;
     FHiBtn, FHiClear: TBCButton;
@@ -59,6 +67,8 @@ type
     procedure DupClick(Sender: TObject);
     procedure DelClick(Sender: TObject);
     procedure ColorClick(Sender: TObject);
+    procedure PalPicked(Sender: TObject);
+    procedure SetOwnColor(C: Cardinal; Slot: Integer);
     procedure ColorClearClick(Sender: TObject);
     procedure HiClick(Sender: TObject);
     procedure HiClearClick(Sender: TObject);
@@ -437,6 +447,7 @@ begin
     if cfSize in d.Char.Has then FSize.Text := FormatFloat('0.#', d.Char.SizeHalfPt / 2, DefaultFormatSettings) else FSize.Text := '';
     FHasColor := cfColor in d.Char.Has;
     FColor := d.Char.Color;
+    if FHasColor then FColorSlot := d.Char.ColorSlot else FColorSlot := 0;
     if FHasColor then FSwatch.Color := RGBToColor((FColor shr 16) and $FF, (FColor shr 8) and $FF, FColor and $FF)
     else FSwatch.Color := Theme.Panel;
     FHasHi := (cfHighlight in d.Char.Has) and (d.Char.Highlight <> 0);
@@ -697,7 +708,7 @@ begin
   d.Char.Flags := [];
   if (Trim(FFont.Text) <> '') and (FFont.Text <> Inherit) then begin Include(d.Char.Has, cfName); d.Char.FontName := Trim(FFont.Text); end;
   if ParseNum(FSize.Text, v) and (v >= 1) and (v <= 400) then begin Include(d.Char.Has, cfSize); d.Char.SizeHalfPt := Round(v * 2); end;
-  if FHasColor then begin Include(d.Char.Has, cfColor); d.Char.Color := FColor; end;
+  if FHasColor then begin Include(d.Char.Has, cfColor); d.Char.Color := FColor; d.Char.ColorSlot := FColorSlot; end;
   if FHasHi then begin Include(d.Char.Has, cfHighlight); d.Char.Highlight := HighlightOn or FHi; end;
   TriStore(d.Char, cfBold, ffBold, Max(0, FBold.ItemIndex));
   TriStore(d.Char, cfItalic, ffItalic, Max(0, FItalic.ItemIndex));
@@ -741,21 +752,59 @@ begin
   UpdatePreview;
 end;
 
+procedure TStyleForm.SetOwnColor(C: Cardinal; Slot: Integer);
+begin
+  FColor := C;
+  FColorSlot := Slot;
+  FHasColor := True;
+  FSwatch.Color := RGBToColor((C shr 16) and $FF, (C shr 8) and $FF, C and $FF);
+  Store;
+end;
+
+procedure TStyleForm.PalPicked(Sender: TObject);
+var
+  cd: TColorDialog;
+begin
+  case FPal.Kind of
+    pkTheme: SetOwnColor(FPal.Color, FPal.Slot + 1);
+    pkColor: SetOwnColor(FPal.Color, 0);
+    pkNone: ColorClearClick(nil);
+    pkMore:
+      begin
+        cd := TColorDialog.Create(Self);
+        try
+          if FHasColor then cd.Color := RGBToColor((FColor shr 16) and $FF, (FColor shr 8) and $FF, FColor and $FF);
+          if cd.Execute then
+            SetOwnColor((Cardinal(Red(cd.Color)) shl 16) or (Cardinal(Green(cd.Color)) shl 8) or Cardinal(Blue(cd.Color)), 0);
+        finally
+          cd.Free;
+        end;
+      end;
+  end;
+end;
+
 procedure TStyleForm.ColorClick(Sender: TObject);
 var
   cd: TColorDialog;
 begin
   if FCur < 0 then Exit;
+  if StyleThemeOn then
+  begin
+    if FPal = nil then
+    begin
+      FPal := TFlatPalette.Create(Self);
+      FPal.Parent := Self;
+      FPal.Visible := False;
+      FPal.OnPick := @PalPicked;
+    end;
+    FPal.SetThemeColors(StyleThemeColors);
+    FPal.Popup(Self, FColorBtn.ClientToScreen(Point(0, FColorBtn.Height)), 'Automatic');
+    Exit;
+  end;
   cd := TColorDialog.Create(Self);
   try
     if FHasColor then cd.Color := RGBToColor((FColor shr 16) and $FF, (FColor shr 8) and $FF, FColor and $FF);
-    if cd.Execute then
-    begin
-      FColor := (Cardinal(Red(cd.Color)) shl 16) or (Cardinal(Green(cd.Color)) shl 8) or Cardinal(Blue(cd.Color));
-      FHasColor := True;
-      FSwatch.Color := cd.Color;
-      Store;
-    end;
+    if cd.Execute then SetOwnColor((Cardinal(Red(cd.Color)) shl 16) or (Cardinal(Green(cd.Color)) shl 8) or Cardinal(Blue(cd.Color)), 0);
   finally
     cd.Free;
   end;
@@ -764,6 +813,7 @@ end;
 procedure TStyleForm.ColorClearClick(Sender: TObject);
 begin
   FHasColor := False;
+  FColorSlot := 0;
   FSwatch.Color := Theme.Panel;
   if not FLoading then Store;
 end;
