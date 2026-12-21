@@ -133,6 +133,8 @@ type
     FFillSrc, FFillDst: TRect;
     FOnFill: TGridFillEvent;
     FLastX, FLastY: Integer;
+    FEdgePx, FEdgeTicks: Integer;     { how far past the edge the mouse is (pixels), and how many timer ticks it has stayed there }
+    function EdgeStep(limit: Integer): Integer;
     procedure EdgeTimer(X, Y: Integer);
     function HandleRect(out rc: TRect): Boolean;
     procedure DrawFill(B: TBGRABitmap);
@@ -1405,14 +1407,33 @@ end;
 
 { the mouse is at an edge of the grid while dragging: the timer scrolls it on (1 down, 2 right, 3 up, 4 left) }
 procedure TFlatGrid.EdgeTimer(X, Y: Integer);
+var
+  dir, d: Integer;
 begin
   FLastX := X;
   FLastY := Y;
-  if (Y >= Height - S_(6)) then begin FTimer.Tag := 1; FTimer.Enabled := True; end
-  else if (X >= Width - S_(6)) then begin FTimer.Tag := 2; FTimer.Enabled := True; end
-  else if (Y < FTitleH + S_(2)) and (FTopRow > FrozenR) then begin FTimer.Tag := 3; FTimer.Enabled := True; end
-  else if (X < FTitleW + S_(2)) and (FLeftCol > FrozenC) then begin FTimer.Tag := 4; FTimer.Enabled := True; end
-  else FTimer.Enabled := False;
+  dir := 0;
+  d := 0;
+  if (Y >= Height - S_(6)) then begin dir := 1; d := Y - (Height - S_(6)); end
+  else if (X >= Width - S_(6)) then begin dir := 2; d := X - (Width - S_(6)); end
+  else if (Y < FTitleH + S_(2)) and (FTopRow > FrozenR) then begin dir := 3; d := FTitleH + S_(2) - Y; end
+  else if (X < FTitleW + S_(2)) and (FLeftCol > FrozenC) then begin dir := 4; d := FTitleW + S_(2) - X; end;
+  if dir = 0 then begin FTimer.Enabled := False; FEdgeTicks := 0; Exit; end;
+  if (not FTimer.Enabled) or (FTimer.Tag <> dir) then FEdgeTicks := 0;
+  FTimer.Tag := dir;
+  FEdgePx := Max(0, d);
+  FTimer.Enabled := True;
+end;
+
+{ rows or columns to scroll in one tick: one at the edge, then faster and faster the farther the mouse is past it (steeply: about
+  4.5 % more for every pixel) and the longer it stays; limit is the most that makes sense }
+function TFlatGrid.EdgeStep(limit: Integer): Integer;
+var
+  v: Double;
+begin
+  v := Power(1.045, Min(400, FEdgePx * 96 div Max(1, S_(96)))) * (1 + FEdgeTicks / 8);
+  if v > limit then v := limit;
+  Result := Max(1, Round(v));
 end;
 
 procedure TFlatGrid.MouseMove(Shift: TShiftState; X, Y: Integer);
@@ -1544,17 +1565,18 @@ end;
 
 procedure TFlatGrid.TimerTick(Sender: TObject);
 var
-  r, c: Integer;
+  r, c, n: Integer;
 begin
   if (FModel = nil) or not (FDrag in [1, 8, 9]) then begin FTimer.Enabled := False; Exit; end;
+  Inc(FEdgeTicks);
   if FDrag <> 1 then
   begin
     { filling or pointing: the view goes on, and the cell under the mouse is the new end of the drag }
     case FTimer.Tag of
-      1: SetTop(FTopRow + 1);
-      2: SetLeft(FLeftCol + 1);
-      3: SetTop(FTopRow - 1);
-      4: SetLeft(FLeftCol - 1);
+      1: SetTop(FTopRow + EdgeStep(FModel.RowCount));
+      2: SetLeft(FLeftCol + EdgeStep(FModel.ColCount));
+      3: SetTop(FTopRow - EdgeStep(FModel.RowCount));
+      4: SetLeft(FLeftCol - EdgeStep(FModel.ColCount));
     end;
     r := RowOf(Min(Max(FLastY, FTitleH + 1), Height - 1));
     c := ColOf(Min(Max(FLastX, FTitleW + 1), Width - 1));
@@ -1566,10 +1588,10 @@ begin
     Exit;
   end;
   case FTimer.Tag of
-    1: begin SetTop(FTopRow + 1); FRow := Min(FModel.RowCount - 1, FRow + 1); end;
-    2: begin SetLeft(FLeftCol + 1); FCol := Min(FModel.ColCount - 1, FCol + 1); end;
-    3: begin SetTop(FTopRow - 1); FRow := Max(0, FRow - 1); end;
-    4: begin SetLeft(FLeftCol - 1); FCol := Max(0, FCol - 1); end;
+    1: begin n := EdgeStep(FModel.RowCount); SetTop(FTopRow + n); FRow := Min(FModel.RowCount - 1, FRow + n); end;
+    2: begin n := EdgeStep(FModel.ColCount); SetLeft(FLeftCol + n); FCol := Min(FModel.ColCount - 1, FCol + n); end;
+    3: begin n := EdgeStep(FModel.RowCount); SetTop(FTopRow - n); FRow := Max(0, FRow - n); end;
+    4: begin n := EdgeStep(FModel.ColCount); SetLeft(FLeftCol - n); FCol := Max(0, FCol - n); end;
   end;
   DiscardBitmap;
   if Assigned(FOnSelect) then FOnSelect(Self);

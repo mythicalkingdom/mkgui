@@ -247,7 +247,7 @@ end;
 procedure RunChecks;
 var
   g: TProbe;
-  r, c, k, top0: Integer;
+  r, c, k, top0, near_: Integer;
   rc: TRect;
 begin
   g := F.Grid;
@@ -398,6 +398,18 @@ begin
   g.Up(rc.Left, g.Height - 2);
   Check(g.TopRow > top0, 'the grid scrolled while dragging at the bottom edge: ' + IntToStr(g.TopRow));
   Check((PointProbe.FillCount = 1) and (PointProbe.FillDst.Bottom >= g.TopRow + 10), 'and the fill reaches the row at the edge: ' + IntToStr(PointProbe.FillDst.Bottom));
+  near_ := g.TopRow - top0;
+  { the farther past the edge, the faster: well outside the window it goes many times as far in the same time }
+  g.SelectCell(16, 6);
+  g.SelectCell(17, 7, True);
+  Application.ProcessMessages;
+  g.CellRect(17, 7, rc);
+  top0 := g.TopRow;
+  g.Down(rc.Right, rc.Bottom);
+  g.Move(rc.Left, g.Height + 150);
+  for k := 1 to 8 do begin Sleep(70); Application.ProcessMessages; end;
+  g.Up(rc.Left, g.Height + 150);
+  Check(g.TopRow - top0 > near_ * 20, 'far past the edge it is much faster: near ' + IntToStr(near_) + ' far ' + IntToStr(g.TopRow - top0));
 end;
 
 begin
