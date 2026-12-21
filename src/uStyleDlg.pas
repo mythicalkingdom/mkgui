@@ -38,7 +38,7 @@ type
     FLoading, FChanged: Boolean;
     FList: TFlatListView;
     FName, FRole, FSize, FLeft, FRight, FFirst, FBefore, FAfter, FLine: TEdit;
-    FBased, FNext, FOutline, FFont, FBold, FItalic, FUnder, FStrike, FAlign, FBreak, FListKind, FKeep, FListFmt, FListBul: TFlatCombo;
+    FBased, FNext, FOutline, FFont, FBold, FItalic, FUnder, FStrike, FPos, FAlign, FBreak, FListKind, FKeep, FListFmt, FListBul: TFlatCombo;
     FColorBtn, FNewP, FNewC, FDup, FDel: TBCButton;
     FColorClear: TBCButton;
     FColor, FHi: Cardinal;
@@ -263,10 +263,12 @@ begin
   FHiClear := FlatButton(Self, 'Clear', S_(X0 + 614), S_(y + 17), S_(46), False);
   FHiClear.OnClick := @HiClearClick;
   Inc(y, 56);
-  FBold := Cmb('Bold', X0, y, 150);       Tri(FBold);
-  FItalic := Cmb('Italic', X0 + 160, y, 150); Tri(FItalic);
-  FUnder := Cmb('Underline', X0 + 320, y, 150); Tri(FUnder);
-  FStrike := Cmb('Strikethrough', X0 + 480, y, 150); Tri(FStrike);
+  FBold := Cmb('Bold', X0, y, 118);       Tri(FBold);
+  FItalic := Cmb('Italic', X0 + 128, y, 118); Tri(FItalic);
+  FUnder := Cmb('Underline', X0 + 256, y, 118); Tri(FUnder);
+  FStrike := Cmb('Strikethrough', X0 + 384, y, 118); Tri(FStrike);
+  FPos := Cmb('Position', X0 + 512, y, 148);
+  FPos.Items.Add(Inherit); FPos.Items.Add('superscript'); FPos.Items.Add('subscript'); FPos.Items.Add('normal');
   Inc(y, 60);
   { character styles have no paragraph part: here they get the text that is put round what a helper program sends in them }
   L := FlatLabel(Self, 'Text round it', S_(X0), S_(y), True);
@@ -480,6 +482,10 @@ begin
     FItalic.ItemIndex := TriIndex(d.Char, cfItalic, ffItalic);
     FUnder.ItemIndex := TriIndex(d.Char, cfUnderline, ffUnderline);
     FStrike.ItemIndex := TriIndex(d.Char, cfStrike, ffStrike);
+    if (cfSuper in d.Char.Has) and (ffSuper in d.Char.Flags) then FPos.ItemIndex := 1
+    else if (cfSub in d.Char.Has) and (ffSub in d.Char.Flags) then FPos.ItemIndex := 2
+    else if (cfSuper in d.Char.Has) or (cfSub in d.Char.Has) then FPos.ItemIndex := 3
+    else FPos.ItemIndex := 0;
     if pfAlign in d.Para.Has then FAlign.ItemIndex := 1 + Ord(d.Para.V.Align) else FAlign.ItemIndex := 0;
     if pfLeft in d.Para.Has then FLeft.Text := IntToInch(d.Para.V.LeftIndent) else FLeft.Text := '';
     if pfRight in d.Para.Has then FRight.Text := IntToInch(d.Para.V.RightIndent) else FRight.Text := '';
@@ -740,6 +746,14 @@ begin
   TriStore(d.Char, cfItalic, ffItalic, Max(0, FItalic.ItemIndex));
   TriStore(d.Char, cfUnderline, ffUnderline, Max(0, FUnder.ItemIndex));
   TriStore(d.Char, cfStrike, ffStrike, Max(0, FStrike.ItemIndex));
+  { raised or lowered: normal says so explicitly, to cancel what a base style has }
+  Exclude(d.Char.Has, cfSuper); Exclude(d.Char.Has, cfSub);
+  Exclude(d.Char.Flags, ffSuper); Exclude(d.Char.Flags, ffSub);
+  case FPos.ItemIndex of
+    1: begin Include(d.Char.Has, cfSuper); Include(d.Char.Flags, ffSuper); end;
+    2: begin Include(d.Char.Has, cfSub); Include(d.Char.Flags, ffSub); end;
+    3: begin Include(d.Char.Has, cfSuper); Include(d.Char.Has, cfSub); end;
+  end;
   if d.Kind = skParagraph then
   begin
     d.Para.Has := [];
