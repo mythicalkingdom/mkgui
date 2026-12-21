@@ -60,6 +60,8 @@ type
     function CellIsEmpty(r, c: Integer): Boolean; virtual;
     { the cell that holds the content of a merged area; False when the cell is on its own }
     function MergeAt(r, c: Integer; out r1, c1, r2, c2: Integer): Boolean; virtual;
+    { a small button at the right of a cell (a filter or sort drop-down in a title cell): 0 none, 1 shown, 2 shown and in use }
+    function CellButton(r, c: Integer): Integer; virtual;
     function ColWidth(c: Integer): Integer; virtual;
     function RowHeight(r: Integer): Integer; virtual;
     function ColTitle(c: Integer): string; virtual;
@@ -118,6 +120,7 @@ type
     FOnSelect: TNotifyEvent;
     FOnTitleClick: TGridTitleEvent;
     FOnCellDblClick, FOnEdited: TGridCellEvent;
+    FOnCellButton: TGridCellEvent;
     FOnClear: TNotifyEvent;
     FOnEditState: TNotifyEvent;
     FScrollBars: Boolean;
@@ -159,6 +162,7 @@ type
     function FrozenC: Integer;
     function FitFont(B: TBGRABitmap; r, c: Integer; out txt: string; out wrap: Boolean): Boolean;
     procedure SetZoom(v: Integer);
+    function ButtonRect(const rc: TRect): TRect;
     function Z(n: Integer): Integer;            { a size in 96 dpi pixels, scaled to the screen and the zoom }
     function RowH(r: Integer): Integer;
     function ColW(c: Integer): Integer;
@@ -246,6 +250,7 @@ type
     property OnSelect: TNotifyEvent read FOnSelect write FOnSelect;
     property OnTitleClick: TGridTitleEvent read FOnTitleClick write FOnTitleClick;
     property OnCellDblClick: TGridCellEvent read FOnCellDblClick write FOnCellDblClick;
+    property OnCellButton: TGridCellEvent read FOnCellButton write FOnCellButton;      { the button of a cell (see TGridModel.CellButton) was clicked }
     property OnEdited: TGridCellEvent read FOnEdited write FOnEdited;
     property OnClear: TNotifyEvent read FOnClear write FOnClear;                  { the Delete key }
     property OnQueryPoint: TGridQueryPointEvent read FOnQueryPoint write FOnQueryPoint;
@@ -374,6 +379,11 @@ function TGridModel.MergeAt(r, c: Integer; out r1, c1, r2, c2: Integer): Boolean
 begin
   r1 := r; c1 := c; r2 := r; c2 := c;
   Result := False;
+end;
+
+function TGridModel.CellButton(r, c: Integer): Integer;
+begin
+  Result := 0;
 end;
 
 function TGridModel.ColWidth(c: Integer): Integer;
@@ -860,6 +870,18 @@ begin
     B.TextRect(clip, clip.Left, clip.Top, txt, ts, tcol);
   end;
   for k := 0 to 3 do Side(k);
+  k := FModel.CellButton(r, c);
+  if k > 0 then
+  begin
+    tr := ButtonRect(rc);
+    if k = 2 then a := Pix(Theme.Accent) else a := Pix(Theme.Muted);
+    b2 := Pix(Theme.Panel);
+    B.FillRect(tr.Left, tr.Top, tr.Right, tr.Bottom, b2, dmSet);
+    B.RectangleAntialias(tr.Left + 0.5, tr.Top + 0.5, tr.Right - 0.5, tr.Bottom - 0.5, a, 1);
+    B.FillPolyAntialias([PointF((tr.Left + tr.Right) / 2 - Z(4), (tr.Top + tr.Bottom) / 2 - Z(2)),
+      PointF((tr.Left + tr.Right) / 2 + Z(4), (tr.Top + tr.Bottom) / 2 - Z(2)),
+      PointF((tr.Left + tr.Right) / 2, (tr.Top + tr.Bottom) / 2 + Z(3))], a);
+  end;
   if inSel then
   begin
     a := Pix(Theme.Accent);
@@ -872,6 +894,14 @@ begin
     B.Rectangle(rc.Left, rc.Top, rc.Right, rc.Bottom, b2, dmSet);
     B.Rectangle(rc.Left + 1, rc.Top + 1, rc.Right - 1, rc.Bottom - 1, b2, dmSet);
   end;
+end;
+
+function TFlatGrid.ButtonRect(const rc: TRect): TRect;
+var
+  sz: Integer;
+begin
+  sz := Min(Z(18), rc.Bottom - rc.Top - Z(4));
+  Result := Rect(rc.Right - sz - Z(2), rc.Top + (rc.Bottom - rc.Top - sz) div 2, rc.Right - Z(2), rc.Top + (rc.Bottom - rc.Top - sz) div 2 + sz);
 end;
 
 function TFlatGrid.HandleRect(out rc: TRect): Boolean;
@@ -1352,6 +1382,17 @@ begin
     FFillSrc := Selection;
     FFillDst := FFillSrc;
     Exit;
+  end;
+  { the button of a cell }
+  if (X >= FTitleW) and (Y >= FTitleH) and CellAt(X, Y, r, c) and (FModel.CellButton(r, c) > 0) and CellRect(r, c, rc) then
+  begin
+    rc := ButtonRect(rc);
+    if (X >= rc.Left) and (X <= rc.Right) and (Y >= rc.Top) and (Y <= rc.Bottom) then
+    begin
+      if not Focused then SetFocus;
+      if Assigned(FOnCellButton) then FOnCellButton(Self, r, c);
+      Exit;
+    end;
   end;
   { pointing: a click on a cell while a formula is typed puts the cell into the formula }
   if (X >= FTitleW) and (Y >= FTitleH) and CellAt(X, Y, r, c) and QueryPoint then

@@ -55,7 +55,8 @@ type
     FPreview: TDocPreview;
     FPrevDoc: TRichDoc;
     FNextL, FOutlineL, FParaHead, FPartsL: array of TControl;
-    FParaControls, FParaOnly: array of TControl;
+    FParaControls, FParaOnly, FCharOnly: array of TControl;
+    FTextBefore, FTextAfter: TEdit;
     FSwatch: TPanel;
     procedure Rebuild(Select: Integer);
     procedure ShowWork(i: Integer);
@@ -187,6 +188,12 @@ var
     if para then begin SetLength(FParaOnly, Length(FParaOnly) + 1); FParaOnly[High(FParaOnly)] := l; end;
   end;
 
+  procedure CharOnly(c: TControl);
+  begin
+    SetLength(FCharOnly, Length(FCharOnly) + 1);
+    FCharOnly[High(FCharOnly)] := c;
+  end;
+
   procedure Tri(c: TFlatCombo);
   begin
     c.Items.Add(Inherit);
@@ -261,6 +268,21 @@ begin
   FUnder := Cmb('Underline', X0 + 320, y, 150); Tri(FUnder);
   FStrike := Cmb('Strikethrough', X0 + 480, y, 150); Tri(FStrike);
   Inc(y, 60);
+  { character styles have no paragraph part: here they get the text that is put round what a helper program sends in them }
+  L := FlatLabel(Self, 'Text round it', S_(X0), S_(y), True);
+  CharOnly(L);
+  CharOnly(Cell('Before (for example [ )', X0, y + 22, 200, False));
+  FTextBefore := FlatField(Self, S_(X0), S_(y + 22 + 17), S_(200));
+  FTextBefore.OnChange := @FieldChange;
+  CharOnly(FTextBefore.Parent);
+  CharOnly(Cell('After (for example ] )', X0 + 210, y + 22, 200, False));
+  FTextAfter := FlatField(Self, S_(X0 + 210), S_(y + 22 + 17), S_(200));
+  FTextAfter.OnChange := @FieldChange;
+  CharOnly(FTextAfter.Parent);
+  L := FlatLabel(Self, 'Put before and after the text that a helper program sends in this style (the Bible helper: the verse numbers), as ordinary text.', S_(X0), S_(y + 84), False);
+  L.Font.Height := -S_(12);
+  L.Font.Color := Theme.Muted;
+  CharOnly(L);
   Head('Paragraph', y, True);
   Inc(y, 22);
   FAlign := Cmb('Alignment', X0, y, 130, True);
@@ -477,6 +499,9 @@ begin
     end;
     ShowParts;
     SetVisible(FParaOnly, isPara);
+    SetVisible(FCharOnly, not isPara);
+    FTextBefore.Text := d.TextBefore;
+    FTextAfter.Text := d.TextAfter;
     FOutline.Parent.Invalidate;
     FDel.Enabled := d.Name <> 'Normal';
   finally
@@ -700,6 +725,7 @@ begin
   oldName := d.Name;
   if d.Name <> 'Normal' then d.Name := Trim(FName.Text);
   d.Role := Trim(FRole.Text);
+  if d.Kind = skCharacter then begin d.TextBefore := FTextBefore.Text; d.TextAfter := FTextAfter.Text; end;
   d.OutlineLevel := Max(0, FOutline.ItemIndex);
   if (FBased.ItemIndex = 0) or (FBased.Text = NoneText) then d.BasedOn := '' else d.BasedOn := FBased.Text;
   if (FNext.ItemIndex = 0) or (FNext.Text = NoneText) then d.NextStyle := '' else d.NextStyle := FNext.Text;
