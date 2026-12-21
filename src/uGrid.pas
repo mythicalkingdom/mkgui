@@ -110,6 +110,7 @@ type
     FOnTitleClick: TGridTitleEvent;
     FOnCellDblClick, FOnEdited: TGridCellEvent;
     FOnClear: TNotifyEvent;
+    FOnEditState: TNotifyEvent;
     FScrollBars: Boolean;
     procedure ModelChanged(Sender: TObject);
     procedure SetModel(v: TGridModel);
@@ -194,6 +195,7 @@ type
     property OnCellDblClick: TGridCellEvent read FOnCellDblClick write FOnCellDblClick;
     property OnEdited: TGridCellEvent read FOnEdited write FOnEdited;
     property OnClear: TNotifyEvent read FOnClear write FOnClear;                  { the Delete key }
+    property OnEditState: TNotifyEvent read FOnEditState write FOnEditState;     { the cell editor opened or closed (Editing) }
   end;
 
 function DefaultGridStyle: TGridCellStyle;
@@ -1400,6 +1402,7 @@ begin
   FEditor.SelStart := Length(FEditor.Text);
   FEditor.SelLength := 0;
   DiscardBitmap;
+  if Assigned(FOnEditState) then FOnEditState(Self);
 end;
 
 procedure TFlatGrid.CommitEdit;
@@ -1415,6 +1418,7 @@ begin
   if ok and Assigned(FOnEdited) then FOnEdited(Self, FEditR, FEditC);
   if Visible and CanFocus then SetFocus;
   Invalid;
+  if Assigned(FOnEditState) then FOnEditState(Self);
 end;
 
 procedure TFlatGrid.CancelEdit;
@@ -1424,6 +1428,7 @@ begin
   FEditor.Visible := False;
   if Visible and CanFocus then SetFocus;
   DiscardBitmap;
+  if Assigned(FOnEditState) then FOnEditState(Self);
 end;
 
 procedure TFlatGrid.EditorKeyDown(Sender: TObject; var Key: Word; Shift: TShiftState);

@@ -10,6 +10,7 @@ uses
 
 type
   TFlatCommandEvent = procedure(Cmd: Integer) of object;
+  TFlatMenuEvent = procedure(Sender: TObject; Index: Integer) of object;
 
   { ---- pop-up list, used by the combo box and the menus ---- }
   TFlatPopup = class(TBGRAVirtualScreen)
@@ -192,6 +193,7 @@ type
     FDropHover: Integer;
     FDropEntered: Boolean;
     FOnCommand: TFlatCommandEvent;
+    FOnMenuOpen: TFlatMenuEvent;
     FSaveShown, FSaveAlert, FSaveHover: Boolean;     { the disk icon at the right end: shown, and drawn in the accent when there is something to save }
     FSaveRect: TRect;
     FOnSave: TNotifyEvent;
@@ -221,6 +223,8 @@ type
     procedure CloseDrop;
     procedure ApplyTheme;
     property OnCommand: TFlatCommandEvent read FOnCommand write FOnCommand;
+    { a menu is opened (by the mouse or the keys): its number, from 0 in the order of AddMenu; a program can show the tools of that menu elsewhere }
+    property OnMenuOpen: TFlatMenuEvent read FOnMenuOpen write FOnMenuOpen;
     property SaveShown: Boolean read FSaveShown write SetSaveShown;
     property SaveAlert: Boolean read FSaveAlert write SetSaveAlert;      { there are changes that are not saved }
     property OnSave: TNotifyEvent read FOnSave write FOnSave;
@@ -1214,6 +1218,7 @@ begin
   CloseFlatPopups;
   f := GetParentForm(Self);
   if f = nil then Exit;
+  if Assigned(FOnMenuOpen) then FOnMenuOpen(Self, Idx);
   h := S_(10);
   w := S_(260);
   { wide enough for the longest caption plus its shortcut }
