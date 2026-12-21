@@ -155,6 +155,7 @@ type
     procedure BuildLayout;
     function FrozenR: Integer;
     function FrozenC: Integer;
+    function FitFont(B: TBGRABitmap; r, c: Integer; out txt: string; out wrap: Boolean): Boolean;
     function RowH(r: Integer): Integer;
     function ColW(c: Integer): Integer;
     function RowOf(y: Integer): Integer;
@@ -198,6 +199,8 @@ type
     { where a cell is drawn (the merged area when it is one); False when it is not in view }
     function CellRect(r, c: Integer; out rc: TRect): Boolean;
     procedure SelectCell(r, c: Integer; extend: Boolean = False);
+    procedure AutoFitColumn(c: Integer);
+    procedure AutoFitRow(r: Integer);
     procedure SelectAll;
     procedure ShowCell(r, c: Integer);                 { scrolls it into view }
     { Pointing: while a formula is typed (in the cell editor or in a field of the program) a click or drag on cells, or the arrow keys
@@ -1603,14 +1606,111 @@ begin
   if Assigned(FOnSelect) then FOnSelect(Self);
 end;
 
+{ sets the font of B for the cell and gives its text; False when the cell is empty }
+function TFlatGrid.FitFont(B: TBGRABitmap; r, c: Integer; out txt: string; out wrap: Boolean): Boolean;
+var
+  st: TGridCellStyle;
+  fs: TFontStyles;
+begin
+  txt := FModel.CellText(r, c);
+  st := DefaultGridStyle;
+  FModel.CellStyle(r, c, st);
+  wrap := st.Wrap;
+  Result := txt <> '';
+  fs := [];
+  if st.Bold then Include(fs, fsBold);
+  if st.Italic then Include(fs, fsItalic);
+  B.FontStyle := fs;
+  if st.FontName <> '' then B.FontName := st.FontName else B.FontName := Theme.SansName;
+  if st.FontSize > 0 then B.FontHeight := Max(6, Round(S_(1) * st.FontSize * 96 / 72)) else B.FontHeight := S_(FFontSize);
+end;
+
+{ the width that shows the longest text of the column (what a double click on its border sets) }
+procedure TFlatGrid.AutoFitColumn(c: Integer);
+var
+  r, lr, lc, w, best: Integer;
+  txt: string;
+  wrap: Boolean;
+  B: TBGRABitmap;
+begin
+  if (FModel = nil) or (c < 0) or (c >= FModel.ColCount) then Exit;
+  FModel.UsedExtent(lr, lc);
+  B := TBGRABitmap.Create(1, 1);
+  try
+    best := 0;
+    for r := 0 to Min(lr, FModel.RowCount - 1) do
+      if FitFont(B, r, c, txt, wrap) and not wrap then
+      begin
+        w := B.TextSize(txt).cx + S_(12);
+        if w > best then best := w;
+      end;
+  finally
+    B.Free;
+  end;
+  if best = 0 then Exit;
+  FModel.SetColWidth(c, Max(20, Min(700, Round(best * 100 / Max(1, S_(100))))));
+  DiscardBitmap;
+  Invalid;
+end;
+
+{ the height that shows the tallest text of the row, wrapped text over several lines }
+procedure TFlatGrid.AutoFitRow(r: Integer);
+var
+  c, lr, lc, h, best, cw: Integer;
+  txt: string;
+  wrap: Boolean;
+  B: TBGRABitmap;
+begin
+  if (FModel = nil) or (r < 0) or (r >= FModel.RowCount) then Exit;
+  FModel.UsedExtent(lr, lc);
+  B := TBGRABitmap.Create(1, 1);
+  try
+    best := 0;
+    for c := 0 to Min(lc, FModel.ColCount - 1) do
+      if FitFont(B, r, c, txt, wrap) then
+      begin
+        if wrap then
+        begin
+          cw := Max(S_(20), ColW(c) - S_(8));
+          h := B.TextSize(txt, cw).cy + S_(6);
+        end
+        else h := B.TextSize('Hg').cy + S_(6);
+        if h > best then best := h;
+      end;
+  finally
+    B.Free;
+  end;
+  if best = 0 then Exit;
+  FModel.SetRowHeight(r, Max(10, Round(best * 100 / Max(1, S_(100)))));
+  DiscardBitmap;
+  Invalid;
+end;
+
 procedure TFlatGrid.DblClick;
 var
   p: TPoint;
-  r, c: Integer;
+  r, c, k: Integer;
 begin
   inherited DblClick;
   if FModel = nil then Exit;
   p := ScreenToClient(Mouse.CursorPos);
+  { the border of a title: the size that fits }
+  if FShowColTitles and FColSizing and (p.Y < FTitleH) and (p.X >= FTitleW) then
+    for k := 0 to High(FCols) do
+      if Abs(p.X - (FCols[k].Pos + FCols[k].Size)) <= S_(3) then
+      begin
+        FDrag := 0;
+        AutoFitColumn(FCols[k].Index);
+        Exit;
+      end;
+  if FShowRowTitles and FRowSizing and (p.X < FTitleW) and (p.Y >= FTitleH) then
+    for k := 0 to High(FRows) do
+      if Abs(p.Y - (FRows[k].Pos + FRows[k].Size)) <= S_(3) then
+      begin
+        FDrag := 0;
+        AutoFitRow(FRows[k].Index);
+        Exit;
+      end;
   if CellAt(p.X, p.Y, r, c) then
   begin
     if Assigned(FOnCellDblClick) then FOnCellDblClick(Self, r, c);

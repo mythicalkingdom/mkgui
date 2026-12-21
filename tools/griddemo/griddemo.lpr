@@ -385,6 +385,13 @@ begin
   g.Up(rc.Left + 4, rc.Top + 4);
   Check(PointProbe.FillCount = 0, 'dragging back inside the selection fills nothing');
 
+  { sizing to the content }
+  F.Model.SetCellText(1, 3, 'a text that is a good deal wider than the usual column of this grid');
+  g.AutoFitColumn(3);
+  Check(F.Model.ColWidth(3) > 300, 'a column fits its longest text: ' + IntToStr(F.Model.ColWidth(3)));
+  g.AutoFitRow(2);
+  Check((F.Model.RowHeight(2) >= 14) and (F.Model.RowHeight(2) < 60), 'a row fits its text: ' + IntToStr(F.Model.RowHeight(2)));
+
   { at the edge of the window the view scrolls on while the mouse rests there }
   g.SelectCell(16, 6);
   g.SelectCell(17, 7, True);
