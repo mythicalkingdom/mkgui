@@ -127,6 +127,7 @@ type
     FOnPoint: TGridPointEvent;
     FOnEditorKey: TGridEditKeyEvent;
     FOnEditChange: TNotifyEvent;
+    FOnSizeBegin: TNotifyEvent;
     procedure EditorChanged(Sender: TObject);
     function QueryPoint: Boolean;
     procedure FirePoint(final: Boolean);
@@ -229,6 +230,7 @@ type
     property OnClear: TNotifyEvent read FOnClear write FOnClear;                  { the Delete key }
     property OnQueryPoint: TGridQueryPointEvent read FOnQueryPoint write FOnQueryPoint;
     property OnPoint: TGridPointEvent read FOnPoint write FOnPoint;
+    property OnSizeBegin: TNotifyEvent read FOnSizeBegin write FOnSizeBegin;       { a column or row border is grabbed: the program may remember the sizes }
     property OnEditChange: TNotifyEvent read FOnEditChange write FOnEditChange;      { the text in the cell editor changed }
     property OnEditorKey: TGridEditKeyEvent read FOnEditorKey write FOnEditorKey;     { first look at the keys of the cell editor }
     property OnEditState: TNotifyEvent read FOnEditState write FOnEditState;     { the cell editor opened or closed (Editing) }
@@ -1269,6 +1271,7 @@ begin
     for k := 0 to High(FCols) do
       if FColSizing and (Abs(X - (FCols[k].Pos + FCols[k].Size)) <= S_(3)) then
       begin
+        if Assigned(FOnSizeBegin) then FOnSizeBegin(Self);
         FDrag := 2; FDragIndex := FCols[k].Index; FDragStart := X; FDragOrigin := FCols[k].Size;
         Exit;
       end;
@@ -1297,6 +1300,7 @@ begin
     for k := 0 to High(FRows) do
       if FRowSizing and (Abs(Y - (FRows[k].Pos + FRows[k].Size)) <= S_(3)) then
       begin
+        if Assigned(FOnSizeBegin) then FOnSizeBegin(Self);
         FDrag := 3; FDragIndex := FRows[k].Index; FDragStart := Y; FDragOrigin := FRows[k].Size;
         Exit;
       end;
