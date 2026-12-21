@@ -31,6 +31,7 @@ procedure StyleBtn(B: TBCButton; Accent: Boolean);
   so each program of the family keeps its own file (AppName can be set before the first use) }
 var
   AppName: string = '';
+  SettingsDir: string = '';        { where the settings file lives; '' the user's configuration folder (a test sets its own) }
 function GetSetting(const Key, Def: string): string;
 procedure PutSetting(const Key, Value: string);
 
@@ -137,7 +138,7 @@ var
 begin
   if Ini = nil then
   begin
-    d := GetAppConfigDir(False);
+    if SettingsDir <> '' then d := IncludeTrailingPathDelimiter(SettingsDir) else d := GetAppConfigDir(False);
     ForceDirectories(d);
     if AppName = '' then AppName := ChangeFileExt(ExtractFileName(ParamStr(0)), '');
     Ini := TIniFile.Create(d + AppName + '.ini');
