@@ -32,6 +32,7 @@ type
     procedure Down(x, y: Integer; shift: TShiftState = []);
     procedure Move(x, y: Integer);
     procedure Up(x, y: Integer);
+    procedure EditorKeyProbe(key: Word; shift: TShiftState);
   end;
 
   TDemoForm = class(TForm)
@@ -50,6 +51,14 @@ end;
 procedure TProbe.Move(x, y: Integer);
 begin
   MouseMove([ssLeft], x, y);
+end;
+
+procedure TProbe.EditorKeyProbe(key: Word; shift: TShiftState);
+var
+  k: Word;
+begin
+  k := key;
+  Editor.OnKeyDown(Editor, k, shift);
 end;
 
 procedure TProbe.Up(x, y: Integer);
@@ -181,6 +190,28 @@ begin
   if not c then begin Inc(Fails); WriteLn('FAIL: ', w); end;
 end;
 
+type
+  TPointProbeObj = class
+    Count, R1, C1, R2, C2: Integer;
+    Final: Boolean;
+    procedure Query(Sender: TObject; var Allow: Boolean);
+    procedure Point(Sender: TObject; ar1, ac1, ar2, ac2: Integer; fin: Boolean);
+  end;
+
+var
+  PointProbe: TPointProbeObj;
+
+procedure TPointProbeObj.Query(Sender: TObject; var Allow: Boolean);
+begin
+  Allow := (Sender as TFlatGrid).Editing;
+end;
+
+procedure TPointProbeObj.Point(Sender: TObject; ar1, ac1, ar2, ac2: Integer; fin: Boolean);
+begin
+  Inc(Count);
+  R1 := ar1; C1 := ac1; R2 := ar2; C2 := ac2; Final := fin;
+end;
+
 procedure Snap(const name: string);
 var
   bmp: TBitmap;
@@ -286,6 +317,31 @@ begin
   Snap2;
   g.CancelEdit;
   Check(F.Model.CellText(2, 2) <> 'hello', 'Escape does not change the model');
+
+  { pointing }
+  g.OnQueryPoint := @PointProbe.Query;
+  g.OnPoint := @PointProbe.Point;
+  PointProbe.Count := 0;
+  g.SelectCell(20, 1);
+  g.TypeText('=');
+  g.PressKey(VK_DOWN);                   { the editor has the focus: the key goes to its handler }
+  g.EditorKeyProbe(VK_DOWN, []);
+  Check((PointProbe.Count = 1) and (PointProbe.R1 = 21) and (PointProbe.C1 = 1), 'an arrow in enter mode points at the next cell: ' + IntToStr(PointProbe.R1));
+  g.EditorKeyProbe(VK_RIGHT, [ssShift]);
+  Check((PointProbe.R2 = 21) and (PointProbe.C2 = 2) and (PointProbe.R1 = 21), 'shift extends the pointed block');
+  Application.ProcessMessages;
+  Check(g.Editing, 'still editing before the click');
+  Check(g.CellRect(15, 3, rc), 'cell 15,3 in view: top ' + IntToStr(g.TopRow) + ' left ' + IntToStr(g.LeftCol) + ' sel ' + IntToStr(g.Row) + ',' + IntToStr(g.Col));
+  g.CellRect(15, 3, rc);
+  g.Down(rc.Left + 4, rc.Top + 4);
+  Check((PointProbe.R1 = 15) and (PointProbe.C1 = 3) and not PointProbe.Final, 'a click points');
+  g.CellRect(17, 4, rc);
+  g.Move(rc.Left + 4, rc.Top + 4);
+  g.Up(rc.Left + 4, rc.Top + 4);
+  Check((PointProbe.R2 = 17) and (PointProbe.C2 = 4) and PointProbe.Final, 'a drag points at a block, final when let go');
+  Check(g.Editing and (g.Row = 20) and (g.Col = 1), 'the selection did not move while pointing');
+  g.EndPoint;
+  g.CancelEdit;
 end;
 
 begin
@@ -297,6 +353,7 @@ begin
     if (ParamStr(i) = '--shot') and (i < ParamCount) then Shot := ParamStr(i + 1);
     if (ParamStr(i) = '--shot2') and (i < ParamCount) then Shot2Name := ParamStr(i + 1);
   end;
+  PointProbe := TPointProbeObj.Create;
   Application.Initialize;
   InitScale;
   ApplyThemeColors(False);

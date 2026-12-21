@@ -80,6 +80,14 @@ type
   end;
 
   TGridSelectMode = (gsCells, gsRows);
+  { a block of cells to show with a colour round it ($RRGGBB), as the references of a formula that is being typed }
+  TGridHighlight = record
+    R1, C1, R2, C2: Integer;
+    Color: Integer;
+  end;
+  TGridQueryPointEvent = procedure(Sender: TObject; var Allow: Boolean) of object;
+  TGridPointEvent = procedure(Sender: TObject; r1, c1, r2, c2: Integer; Final: Boolean) of object;
+  TGridEditKeyEvent = procedure(Sender: TObject; var Key: Word; Shift: TShiftState) of object;
   TGridTitleEvent = procedure(Sender: TObject; IsColumn: Boolean; Index: Integer; Button: TMouseButton) of object;
   TGridCellEvent = procedure(Sender: TObject; r, c: Integer) of object;
 
@@ -112,6 +120,17 @@ type
     FOnClear: TNotifyEvent;
     FOnEditState: TNotifyEvent;
     FScrollBars: Boolean;
+    FHighlights: array of TGridHighlight;
+    FPointing, FPointDrag: Boolean;
+    FPointR, FPointC, FPointAR, FPointAC: Integer;
+    FOnQueryPoint: TGridQueryPointEvent;
+    FOnPoint: TGridPointEvent;
+    FOnEditorKey: TGridEditKeyEvent;
+    function QueryPoint: Boolean;
+    procedure FirePoint(final: Boolean);
+    function SpanRect(r1, c1, r2, c2: Integer; out rc: TRect): Boolean;
+    procedure RefocusEditor(Data: PtrInt);
+    function GetEnterMode: Boolean;
     procedure ModelChanged(Sender: TObject);
     procedure SetModel(v: TGridModel);
     procedure SetTop(v: Integer);
@@ -133,6 +152,7 @@ type
     procedure DrawCell(B: TBGRABitmap; r, c: Integer; const rc: TRect; const sel: TRect; focus: Boolean);
     procedure DrawTitles(B: TBGRABitmap; const sel: TRect);
     procedure DrawBars(B: TBGRABitmap);
+    procedure DrawHighlights(B: TBGRABitmap);
     procedure EditorKeyDown(Sender: TObject; var Key: Word; Shift: TShiftState);
     procedure EditorExit(Sender: TObject);
     procedure TimerTick(Sender: TObject);
@@ -166,6 +186,16 @@ type
     procedure SelectCell(r, c: Integer; extend: Boolean = False);
     procedure SelectAll;
     procedure ShowCell(r, c: Integer);                 { scrolls it into view }
+    { Pointing: while a formula is typed (in the cell editor or in a field of the program) a click or drag on cells, or the arrow keys
+      in the editor in enter mode, do not move the selection but report the block (OnPoint, Final when the mouse is let go or after
+      each key); OnQueryPoint says whether pointing is on now (the program looks at the text and the caret).  The program puts the
+      address into its text.  EndPoint when something else is typed. }
+    procedure PointTo(r, c: Integer; extend: Boolean);
+    procedure PointMove(dr, dc: Integer; extend: Boolean);
+    procedure EndPoint;
+    { blocks drawn with a colour round them (the references of the formula being typed) }
+    procedure SetHighlights(const h: array of TGridHighlight);
+    property EnterMode: Boolean read GetEnterMode;     { the editor was started by typing: arrows leave it }
     { keys, for the program and for tests }
     procedure PressKey(Key: Word; Shift: TShiftState = []);
     procedure TypeText(const s: string);
@@ -195,6 +225,9 @@ type
     property OnCellDblClick: TGridCellEvent read FOnCellDblClick write FOnCellDblClick;
     property OnEdited: TGridCellEvent read FOnEdited write FOnEdited;
     property OnClear: TNotifyEvent read FOnClear write FOnClear;                  { the Delete key }
+    property OnQueryPoint: TGridQueryPointEvent read FOnQueryPoint write FOnQueryPoint;
+    property OnPoint: TGridPointEvent read FOnPoint write FOnPoint;
+    property OnEditorKey: TGridEditKeyEvent read FOnEditorKey write FOnEditorKey;     { first look at the keys of the cell editor }
     property OnEditState: TNotifyEvent read FOnEditState write FOnEditState;     { the cell editor opened or closed (Editing) }
   end;
 
@@ -582,15 +615,13 @@ begin
     if (x >= FCols[k].Pos) and (x < FCols[k].Pos + FCols[k].Size) then Result := FCols[k].Index;
 end;
 
-function TFlatGrid.CellRect(r, c: Integer; out rc: TRect): Boolean;
+function TFlatGrid.SpanRect(r1, c1, r2, c2: Integer; out rc: TRect): Boolean;
 var
-  r1, c1, r2, c2, k: Integer;
+  k: Integer;
 begin
   Result := False;
   if FModel = nil then Exit;
   BuildLayout;
-  if not FModel.MergeAt(r, c, r1, c1, r2, c2) then begin r1 := r; c1 := c; r2 := r; c2 := c; end;
-  { the visible part of the area: from the first visible row and column of it to the last }
   rc := Rect(MaxInt, MaxInt, -1, -1);
   for k := 0 to High(FCols) do
     if (FCols[k].Index >= c1) and (FCols[k].Index <= c2) then
@@ -605,6 +636,16 @@ begin
       rc.Bottom := Max(rc.Bottom, FRows[k].Pos + FRows[k].Size);
     end;
   Result := (rc.Right >= 0) and (rc.Bottom >= 0) and (rc.Left <> MaxInt) and (rc.Top <> MaxInt);
+end;
+
+function TFlatGrid.CellRect(r, c: Integer; out rc: TRect): Boolean;
+var
+  r1, c1, r2, c2: Integer;
+begin
+  Result := False;
+  if FModel = nil then Exit;
+  if not FModel.MergeAt(r, c, r1, c1, r2, c2) then begin r1 := r; c1 := c; r2 := r; c2 := c; end;
+  Result := SpanRect(r1, c1, r2, c2, rc);
 end;
 
 function TFlatGrid.GetSelection: TRect;
@@ -668,6 +709,7 @@ begin
     B.DrawLineAntialias(FCols[FrozenC].Pos, FTitleH, FCols[FrozenC].Pos, Height, Pix(Theme.Muted), 1);
   if (FrozenR > 0) and (FrozenR < Length(FRows)) then
     B.DrawLineAntialias(FTitleW, FRows[FrozenR].Pos, Width, FRows[FrozenR].Pos, Pix(Theme.Muted), 1);
+  DrawHighlights(B);
   DrawTitles(B, sel);
   DrawBars(B);
 end;
@@ -779,6 +821,34 @@ begin
     b2 := Pix(Theme.Accent);
     B.Rectangle(rc.Left, rc.Top, rc.Right, rc.Bottom, b2, dmSet);
     B.Rectangle(rc.Left + 1, rc.Top + 1, rc.Right - 1, rc.Bottom - 1, b2, dmSet);
+  end;
+end;
+
+procedure TFlatGrid.DrawHighlights(B: TBGRABitmap);
+var
+  i: Integer;
+  rc: TRect;
+  p, f: TBGRAPixel;
+  pr: TGridHighlight;
+
+  procedure One(const h: TGridHighlight; pointer: Boolean);
+  begin
+    if not SpanRect(Min(h.R1, h.R2), Min(h.C1, h.C2), Max(h.R1, h.R2), Max(h.C1, h.C2), rc) then Exit;
+    if pointer then p := Pix(Theme.Accent) else p := RgbPix(h.Color);
+    f := p;
+    f.alpha := 28;
+    B.FillRect(rc.Left, rc.Top, rc.Right, rc.Bottom, f, dmDrawWithTransparency);
+    B.Rectangle(rc.Left, rc.Top, rc.Right, rc.Bottom, p, dmSet);
+    B.Rectangle(rc.Left + 1, rc.Top + 1, rc.Right - 1, rc.Bottom - 1, p, dmSet);
+    if pointer then B.Rectangle(rc.Left + 2, rc.Top + 2, rc.Right - 2, rc.Bottom - 2, BGRA(255, 255, 255), dmSet);
+  end;
+
+begin
+  for i := 0 to High(FHighlights) do One(FHighlights[i], False);
+  if FPointing then
+  begin
+    pr.R1 := FPointAR; pr.C1 := FPointAC; pr.R2 := FPointR; pr.C2 := FPointC; pr.Color := 0;
+    One(pr, True);
   end;
 end;
 
@@ -1159,9 +1229,17 @@ var
 begin
   inherited MouseDown(Button, Shift, X, Y);
   if FModel = nil then Exit;
-  if not Focused then SetFocus;
-  if Button <> mbLeft then Exit;
+  if Button <> mbLeft then begin if not Focused then SetFocus; Exit; end;
   BuildLayout;
+  { pointing: a click on a cell while a formula is typed puts the cell into the formula }
+  if (X >= FTitleW) and (Y >= FTitleH) and CellAt(X, Y, r, c) and QueryPoint then
+  begin
+    FDrag := 8;
+    FPointDrag := True;
+    PointTo(r, c, ssShift in Shift);
+    Exit;
+  end;
+  if not Focused then SetFocus;
   if FEditing then CommitEdit;
   FDrag := 0;
   { the scroll bars }
@@ -1261,6 +1339,12 @@ begin
           if Assigned(FOnSelect) then FOnSelect(Self);
         end;
       end;
+    8:
+      begin
+        r := RowOf(Y);
+        c := ColOf(X);
+        if (r >= 0) and (c >= 0) and ((r <> FPointR) or (c <> FPointC)) then PointTo(r, c, True);
+      end;
     2:
       begin
         FModel.SetColWidth(FDragIndex, Max(8, (FDragOrigin + X - FDragStart) * 96 div Max(1, Round(96 * Sc))));
@@ -1323,6 +1407,13 @@ begin
   FDrag := 0;
   FTimer.Enabled := False;
   if FModel = nil then Exit;
+  if was = 8 then
+  begin
+    FPointDrag := False;
+    FirePoint(True);
+    if FEditing then Application.QueueAsyncCall(@RefocusEditor, 0);
+    Exit;
+  end;
   if (was = 6) and Assigned(FOnTitleClick) then FOnTitleClick(Self, True, FDragIndex, Button)
   else if (was = 7) and Assigned(FOnTitleClick) then FOnTitleClick(Self, False, FDragIndex, Button);
   if (was = 0) and (Button = mbLeft) then Exit;
@@ -1374,6 +1465,75 @@ begin
   DiscardBitmap;
 end;
 
+{ ---- pointing ---- }
+
+function TFlatGrid.QueryPoint: Boolean;
+begin
+  Result := False;
+  if Assigned(FOnQueryPoint) then FOnQueryPoint(Self, Result);
+end;
+
+procedure TFlatGrid.FirePoint(final: Boolean);
+begin
+  DiscardBitmap;
+  if Assigned(FOnPoint) then
+    FOnPoint(Self, Min(FPointAR, FPointR), Min(FPointAC, FPointC), Max(FPointAR, FPointR), Max(FPointAC, FPointC), final);
+end;
+
+procedure TFlatGrid.SetHighlights(const h: array of TGridHighlight);
+var
+  i: Integer;
+begin
+  SetLength(FHighlights, Length(h));
+  for i := 0 to High(h) do FHighlights[i] := h[i];
+  DiscardBitmap;
+end;
+
+procedure TFlatGrid.EndPoint;
+begin
+  if FPointing then begin FPointing := False; DiscardBitmap; end;
+end;
+
+procedure TFlatGrid.PointTo(r, c: Integer; extend: Boolean);
+begin
+  if FModel = nil then Exit;
+  r := Max(0, Min(r, FModel.RowCount - 1));
+  c := Max(0, Min(c, FModel.ColCount - 1));
+  if (not FPointing) or (not extend) then
+  begin
+    FPointing := True;
+    FPointAR := r;
+    FPointAC := c;
+  end;
+  FPointR := r;
+  FPointC := c;
+  ShowCell(r, c);
+  FirePoint(not FPointDrag);
+end;
+
+procedure TFlatGrid.PointMove(dr, dc: Integer; extend: Boolean);
+var
+  r, c: Integer;
+begin
+  if FModel = nil then Exit;
+  if FPointing then begin r := FPointR; c := FPointC; end else begin r := FRow; c := FCol; end;
+  PointTo(r + dr, c + dc, extend and FPointing);
+end;
+
+function TFlatGrid.GetEnterMode: Boolean;
+begin
+  Result := FEditing and FEditOnType;
+end;
+
+procedure TFlatGrid.RefocusEditor(Data: PtrInt);
+begin
+  if FEditing and FEditor.CanFocus and not FEditor.Focused then
+  begin
+    FEditor.SetFocus;
+    FEditor.SelStart := Length(FEditor.Text);
+  end;
+end;
+
 { ---- the editor ---- }
 
 procedure TFlatGrid.BeginEdit(const initial: string; replace: Boolean);
@@ -1412,6 +1572,8 @@ var
 begin
   if not FEditing then Exit;
   FEditing := False;
+  FPointing := False;
+  SetLength(FHighlights, 0);
   s := FEditor.Text;
   FEditor.Visible := False;
   ok := FModel.SetCellText(FEditR, FEditC, s);
@@ -1425,6 +1587,8 @@ procedure TFlatGrid.CancelEdit;
 begin
   if not FEditing then Exit;
   FEditing := False;
+  FPointing := False;
+  SetLength(FHighlights, 0);
   FEditor.Visible := False;
   if Visible and CanFocus then SetFocus;
   DiscardBitmap;
@@ -1435,6 +1599,23 @@ procedure TFlatGrid.EditorKeyDown(Sender: TObject; var Key: Word; Shift: TShiftS
 var
   dr, dc: Integer;
 begin
+  if Assigned(FOnEditorKey) then
+  begin
+    FOnEditorKey(Self, Key, Shift);
+    if Key = 0 then Exit;
+  end;
+  { in enter mode the arrows point at a cell when the text allows an address there }
+  if FEditOnType and (Key in [VK_UP, VK_DOWN, VK_LEFT, VK_RIGHT]) and QueryPoint then
+  begin
+    case Key of
+      VK_UP: PointMove(-1, 0, ssShift in Shift);
+      VK_DOWN: PointMove(1, 0, ssShift in Shift);
+      VK_LEFT: PointMove(0, -1, ssShift in Shift);
+      VK_RIGHT: PointMove(0, 1, ssShift in Shift);
+    end;
+    Key := 0;
+    Exit;
+  end;
   dr := 0; dc := 0;
   case Key of
     VK_ESCAPE: begin CancelEdit; Key := 0; Exit; end;
@@ -1458,6 +1639,7 @@ end;
 
 procedure TFlatGrid.EditorExit(Sender: TObject);
 begin
+  if FPointDrag then begin Application.QueueAsyncCall(@RefocusEditor, 0); Exit; end;
   if FEditing then CommitEdit;
 end;
 
