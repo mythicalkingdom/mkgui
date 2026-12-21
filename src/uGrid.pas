@@ -850,6 +850,7 @@ begin
       ts.Alignment := taLeftJustify;
     end;
     tr := Rect(rc.Left + Z(4) + Z(st.Indent), rc.Top + Z(1), rc.Right - Z(4), rc.Bottom - Z(1));
+    if FModel.CellButton(r, c) > 0 then tr.Right := Min(tr.Right, ButtonRect(rc).Left - Z(2));
     { text that is wider than its cell runs over the empty cells on its right }
     if FOverflowText and (not st.Wrap) and (ts.Alignment = taLeftJustify) and (not FModel.MergeAt(r, c, r1, c1, r2, c2)) then
     begin
