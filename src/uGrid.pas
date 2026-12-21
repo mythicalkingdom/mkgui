@@ -1432,12 +1432,12 @@ begin
 end;
 
 { rows or columns to scroll in one tick: one at the edge, then faster and faster the farther the mouse is past it (steeply: about
-  4.5 % more for every pixel) and the longer it stays; limit is the most that makes sense }
+  2.5 % more for every pixel) and the longer it stays; limit is the most that makes sense }
 function TFlatGrid.EdgeStep(limit: Integer): Integer;
 var
   v: Double;
 begin
-  v := Power(1.045, Min(400, FEdgePx * 96 div Max(1, S_(96)))) * (1 + FEdgeTicks / 8);
+  v := Power(1.025, Min(400, FEdgePx * 96 div Max(1, S_(96)))) * (1 + FEdgeTicks / 20);
   if v > limit then v := limit;
   Result := Max(1, Round(v));
 end;
