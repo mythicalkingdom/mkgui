@@ -62,6 +62,8 @@ type
     function MergeAt(r, c: Integer; out r1, c1, r2, c2: Integer): Boolean; virtual;
     { a small button at the right of a cell (a filter or sort drop-down in a title cell): 0 none, 1 shown, 2 shown and in use }
     function CellButton(r, c: Integer): Integer; virtual;
+    { a note on the cell: a small red corner mark, and the text shown as a hint when the pointer rests on it ('' none) }
+    function CellNote(r, c: Integer): string; virtual;
     function ColWidth(c: Integer): Integer; virtual;
     function RowHeight(r: Integer): Integer; virtual;
     function ColTitle(c: Integer): string; virtual;
@@ -121,6 +123,7 @@ type
     FOnTitleClick: TGridTitleEvent;
     FOnCellDblClick, FOnEdited: TGridCellEvent;
     FOnCellButton: TGridCellEvent;
+    FHintR, FHintC: Integer;
     FOnClear: TNotifyEvent;
     FOnEditState: TNotifyEvent;
     FScrollBars: Boolean;
@@ -381,6 +384,11 @@ begin
   Result := False;
 end;
 
+function TGridModel.CellNote(r, c: Integer): string;
+begin
+  Result := '';
+end;
+
 function TGridModel.CellButton(r, c: Integer): Integer;
 begin
   Result := 0;
@@ -450,6 +458,8 @@ end;
 constructor TFlatGrid.Create(AOwner: TComponent);
 begin
   inherited Create(AOwner);
+  FHintR := -1;
+  FHintC := -1;
   FShowColTitles := True;
   FShowRowTitles := True;
   FColSizing := True;
@@ -871,6 +881,8 @@ begin
     B.TextRect(clip, clip.Left, clip.Top, txt, ts, tcol);
   end;
   for k := 0 to 3 do Side(k);
+  if FModel.CellNote(r, c) <> '' then
+    B.FillPolyAntialias([PointF(rc.Right - Z(7), rc.Top + 1), PointF(rc.Right - 1, rc.Top + 1), PointF(rc.Right - 1, rc.Top + Z(7))], BGRA(210, 50, 50));
   k := FModel.CellButton(r, c);
   if k > 0 then
   begin
@@ -1520,6 +1532,16 @@ var
 begin
   inherited MouseMove(Shift, X, Y);
   if FModel = nil then Exit;
+  if (FDrag = 0) and (X >= FTitleW) and (Y >= FTitleH) and CellAt(X, Y, r, c) then
+  begin
+    if (r <> FHintR) or (c <> FHintC) then
+    begin
+      FHintR := r; FHintC := c;
+      Hint := FModel.CellNote(r, c);
+      ShowHint := Hint <> '';
+      Application.CancelHint;
+    end;
+  end;
   case FDrag of
     1:
       begin
