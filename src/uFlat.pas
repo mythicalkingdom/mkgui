@@ -672,7 +672,7 @@ begin
     B.FillRect(lx, ly, lx + gw, ly + Max(1, S_(2)), BGRA(c.red, c.green, c.blue, 170), dmDrawWithTransparency);
     B.FillRect(lx + gw - S_(2), ly, lx + gw, ly + S_(9), c, dmSet);
     B.FillRect(lx + S_(6), ly + S_(8), lx + gw, ly + S_(10), c, dmSet);
-    B.FillPolyAntialias([PointF(lx + S_(2), ly + S_(9)), PointF(lx + S_(8), ly + S_(5.5)), PointF(lx + S_(8), ly + S_(12.5))], c);
+    B.FillPolyAntialias([PointF(lx + S_(2), ly + S_(9)), PointF(lx + S_(8), ly + S_(5)), PointF(lx + S_(8), ly + S_(13))], c);
     B.FillRect(lx, ly + S_(14), lx + S_(10), ly + S_(14) + Max(1, S_(2)), BGRA(c.red, c.green, c.blue, 170), dmDrawWithTransparency);
     Exit;
   end;
