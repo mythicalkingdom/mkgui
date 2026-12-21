@@ -521,12 +521,14 @@ end;
 
 function TFlatGrid.RowH(r: Integer): Integer;
 begin
-  Result := Max(S_(6), S_(FModel.RowHeight(r)));
+  if FModel.RowHeight(r) <= 0 then Result := 0       { hidden }
+  else Result := Max(S_(6), S_(FModel.RowHeight(r)));
 end;
 
 function TFlatGrid.ColW(c: Integer): Integer;
 begin
-  Result := Max(S_(6), S_(FModel.ColWidth(c)));
+  if FModel.ColWidth(c) <= 0 then Result := 0
+  else Result := Max(S_(6), S_(FModel.ColWidth(c)));
 end;
 
 procedure TFlatGrid.SetTop(v: Integer);
@@ -1206,10 +1208,14 @@ begin
   end;
   BuildLayout;
   case Key of
-    VK_UP: if ctrl then begin p := Jump(r, c, -1, 0); r := p.Y; end else Dec(r);
-    VK_DOWN: if ctrl then begin p := Jump(r, c, 1, 0); r := p.Y; end else Inc(r);
-    VK_LEFT: if ctrl then begin p := Jump(r, c, 0, -1); c := p.X; end else Dec(c);
-    VK_RIGHT: if ctrl then begin p := Jump(r, c, 0, 1); c := p.X; end else Inc(c);
+    VK_UP: if ctrl then begin p := Jump(r, c, -1, 0); r := p.Y; end
+           else begin Dec(r); while (r > 0) and (FModel.RowHeight(r) <= 0) do Dec(r); if FModel.RowHeight(r) <= 0 then r := FRow; end;
+    VK_DOWN: if ctrl then begin p := Jump(r, c, 1, 0); r := p.Y; end
+             else begin Inc(r); while (r < FModel.RowCount - 1) and (FModel.RowHeight(r) <= 0) do Inc(r); if FModel.RowHeight(r) <= 0 then r := FRow; end;
+    VK_LEFT: if ctrl then begin p := Jump(r, c, 0, -1); c := p.X; end
+             else begin Dec(c); while (c > 0) and (FModel.ColWidth(c) <= 0) do Dec(c); if FModel.ColWidth(c) <= 0 then c := FCol; end;
+    VK_RIGHT: if ctrl then begin p := Jump(r, c, 0, 1); c := p.X; end
+              else begin Inc(c); while (c < FModel.ColCount - 1) and (FModel.ColWidth(c) <= 0) do Inc(c); if FModel.ColWidth(c) <= 0 then c := FCol; end;
     VK_PRIOR, VK_NEXT:
       begin
         page := 0; h := 0;
