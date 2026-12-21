@@ -289,6 +289,7 @@ begin
     VK_A..VK_Z, VK_0..VK_9: Result := Result + Chr(VK);
     VK_OEM_PLUS: Result := Result + '=';
     VK_OEM_MINUS: Result := Result + '-';
+    VK_OEM_1: Result := Result + ';';
     VK_F1..VK_F12: Result := Result + 'F' + IntToStr(VK - VK_F1 + 1);
   else
     Result := Result + '?';
