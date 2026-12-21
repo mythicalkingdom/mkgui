@@ -219,6 +219,10 @@ type
     procedure AddCheck(const Cap: string; Cmd: Integer);
     procedure SetChecked(Cmd: Integer; v: Boolean);
     procedure SetCaption(Cmd: Integer; const Cap: string);
+    { items that change while the program runs (a list of recent files): remove the entries (and separators) whose command
+      is in the range, put an entry or a separator after the entry of another command; do it in OnMenuOpen }
+    procedure RemoveItems(CmdFrom, CmdTo: Integer);
+    procedure InsertItemAfter(AfterCmd: Integer; const Cap: string; Cmd: Integer; Sep: Boolean = False);
     function FindShortcut(Key: Word; Shift: TShiftState; out Cmd: Integer): Boolean;
     procedure CloseDrop;
     procedure ApplyTheme;
@@ -1102,6 +1106,40 @@ begin
   for m := 0 to High(FItems) do
     for i := 0 to High(FItems[m]) do
       if (not FItems[m][i].Sep) and (FItems[m][i].Cmd = Cmd) then FItems[m][i].Cap := Cap;
+end;
+
+procedure TFlatMenuBar.RemoveItems(CmdFrom, CmdTo: Integer);
+var
+  m, i, j: Integer;
+begin
+  for m := 0 to High(FItems) do
+  begin
+    j := 0;
+    for i := 0 to High(FItems[m]) do
+      if (FItems[m][i].Cmd >= CmdFrom) and (FItems[m][i].Cmd <= CmdTo) then Continue
+      else begin FItems[m][j] := FItems[m][i]; Inc(j); end;
+    SetLength(FItems[m], j);
+  end;
+end;
+
+procedure TFlatMenuBar.InsertItemAfter(AfterCmd: Integer; const Cap: string; Cmd: Integer; Sep: Boolean);
+var
+  m, i, k: Integer;
+  e: TMenuEntry;
+begin
+  e := Default(TMenuEntry);
+  e.Cap := Cap;
+  e.Cmd := Cmd;
+  e.Sep := Sep;
+  for m := 0 to High(FItems) do
+    for i := 0 to High(FItems[m]) do
+      if FItems[m][i].Cmd = AfterCmd then
+      begin
+        SetLength(FItems[m], Length(FItems[m]) + 1);
+        for k := High(FItems[m]) downto i + 2 do FItems[m][k] := FItems[m][k - 1];
+        FItems[m][i + 1] := e;
+        Exit;
+      end;
 end;
 
 function TFlatMenuBar.FindShortcut(Key: Word; Shift: TShiftState; out Cmd: Integer): Boolean;
