@@ -121,6 +121,8 @@ type
     FOnClear: TNotifyEvent;
     FOnEditState: TNotifyEvent;
     FScrollBars: Boolean;
+    FZoom: Integer;
+    FOnZoom: TNotifyEvent;
     FHighlights: array of TGridHighlight;
     FPointing, FPointDrag: Boolean;
     FPointR, FPointC, FPointAR, FPointAC: Integer;
@@ -156,6 +158,8 @@ type
     function FrozenR: Integer;
     function FrozenC: Integer;
     function FitFont(B: TBGRABitmap; r, c: Integer; out txt: string; out wrap: Boolean): Boolean;
+    procedure SetZoom(v: Integer);
+    function Z(n: Integer): Integer;            { a size in 96 dpi pixels, scaled to the screen and the zoom }
     function RowH(r: Integer): Integer;
     function ColW(c: Integer): Integer;
     function RowOf(y: Integer): Integer;
@@ -236,6 +240,8 @@ type
     property ColSizing: Boolean read FColSizing write FColSizing;
     property RowSizing: Boolean read FRowSizing write FRowSizing;
     property ScrollBars: Boolean read FScrollBars write FScrollBars;
+    property OnZoom: TNotifyEvent read FOnZoom write FOnZoom;       { the zoom changed (also with Ctrl and the wheel) }
+    property Zoom: Integer read FZoom write SetZoom;       { percent, 25 to 400: sizes, fonts and the titles follow }
     property FontSize: Integer read FFontSize write SetFontSize;                  { 96 dpi pixels }
     property OnSelect: TNotifyEvent read FOnSelect write FOnSelect;
     property OnTitleClick: TGridTitleEvent read FOnTitleClick write FOnTitleClick;
@@ -440,6 +446,7 @@ begin
   FRowSizing := True;
   FOverflowText := True;
   FScrollBars := True;
+  FZoom := 100;
   FFontSize := 14;
   FAnchorR := 0;
   FAnchorC := 0;
@@ -462,6 +469,22 @@ destructor TFlatGrid.Destroy;
 begin
   if FModel <> nil then FModel.RemoveListener(@ModelChanged);
   inherited Destroy;
+end;
+
+function TFlatGrid.Z(n: Integer): Integer;
+begin
+  if FZoom = 100 then Result := S_(n) else Result := Round(S_(n) * FZoom / 100);
+end;
+
+procedure TFlatGrid.SetZoom(v: Integer);
+begin
+  v := Max(25, Min(400, v));
+  if v = FZoom then Exit;
+  FZoom := v;
+  if FEditing then CommitEdit;
+  Invalid;
+  if Assigned(FOnSelect) then FOnSelect(Self);
+  if Assigned(FOnZoom) then FOnZoom(Self);
 end;
 
 procedure TFlatGrid.Invalid;
@@ -525,13 +548,13 @@ end;
 function TFlatGrid.RowH(r: Integer): Integer;
 begin
   if FModel.RowHeight(r) <= 0 then Result := 0       { hidden }
-  else Result := Max(S_(6), S_(FModel.RowHeight(r)));
+  else Result := Max(Z(6), Z(FModel.RowHeight(r)));
 end;
 
 function TFlatGrid.ColW(c: Integer): Integer;
 begin
   if FModel.ColWidth(c) <= 0 then Result := 0
-  else Result := Max(S_(6), S_(FModel.ColWidth(c)));
+  else Result := Max(Z(6), Z(FModel.ColWidth(c)));
 end;
 
 procedure TFlatGrid.SetTop(v: Integer);
@@ -575,14 +598,14 @@ begin
   FTitleW := 0;
   FTitleH := 0;
   if FModel = nil then Exit;
-  if FShowColTitles then FTitleH := S_(FFontSize + 10);
+  if FShowColTitles then FTitleH := Z(FFontSize + 10);
   if FShowRowTitles then
   begin
     digits := Length(IntToStr(FModel.RowCount));
     bmp := nil;
-    FTitleW := S_(14 + FFontSize * Max(2, digits) * 6 div 10 + 6);
+    FTitleW := Z(14 + FFontSize * Max(2, digits) * 6 div 10 + 6);
     if FModel.RowTitle(Max(0, FModel.RowCount - 1)) <> IntToStr(FModel.RowCount) then
-      FTitleW := Max(FTitleW, S_(14 + FFontSize * Length(FModel.RowTitle(Max(0, FModel.RowCount - 1))) * 6 div 10));
+      FTitleW := Max(FTitleW, Z(14 + FFontSize * Length(FModel.RowTitle(Max(0, FModel.RowCount - 1))) * 6 div 10));
   end;
   fr := FrozenR;
   fc := FrozenC;
@@ -762,10 +785,10 @@ var
     if st.Borders[i].Line = glNone then Exit;
     if st.Borders[i].Color >= 0 then cc := RgbPix(st.Borders[i].Color) else cc := Pix(Theme.Text);
     case st.Borders[i].Line of
-      glMedium: w := Max(2, S_(2));
-      glThick, glDouble: w := Max(3, S_(3));
+      glMedium: w := Max(2, Z(2));
+      glThick, glDouble: w := Max(3, Z(3));
     else
-      w := Max(1, S_(1));
+      w := Max(1, Z(1));
     end;
     case i of
       0: B.FillRect(rc.Left, rc.Top, rc.Left + w, rc.Bottom, cc, dmSet);
@@ -798,7 +821,7 @@ begin
     if st.Strike then Include(fs, fsStrikeOut);
     B.FontStyle := fs;
     if st.FontName <> '' then B.FontName := st.FontName else B.FontName := Theme.SansName;
-    if st.FontSize > 0 then B.FontHeight := Max(6, Round(S_(1) * st.FontSize * 96 / 72)) else B.FontHeight := S_(FFontSize);
+    if st.FontSize > 0 then B.FontHeight := Max(6, Z(Round(st.FontSize * 96 / 72))) else B.FontHeight := Z(FFontSize);
     ts := PlainTextStyle;
     ts.Clipping := True;
     ts.SingleLine := not st.Wrap;
@@ -816,11 +839,11 @@ begin
     else
       ts.Alignment := taLeftJustify;
     end;
-    tr := Rect(rc.Left + S_(4) + S_(st.Indent), rc.Top + S_(1), rc.Right - S_(4), rc.Bottom - S_(1));
+    tr := Rect(rc.Left + Z(4) + Z(st.Indent), rc.Top + Z(1), rc.Right - Z(4), rc.Bottom - Z(1));
     { text that is wider than its cell runs over the empty cells on its right }
     if FOverflowText and (not st.Wrap) and (ts.Alignment = taLeftJustify) and (not FModel.MergeAt(r, c, r1, c1, r2, c2)) then
     begin
-      tw := B.TextSize(txt).cx + S_(8);
+      tw := B.TextSize(txt).cx + Z(8);
       if tw > rc.Right - rc.Left then
       begin
         nc := c + 1;
@@ -830,7 +853,7 @@ begin
           Inc(x, ColW(nc));
           Inc(nc);
         end;
-        tr.Right := Min(x, Width) - S_(2);
+        tr.Right := Min(x, Width) - Z(2);
       end;
     end;
     clip := tr;
@@ -869,7 +892,7 @@ begin
   for k := 0 to High(FRows) do
     if FRows[k].Index = sel.Bottom then begin y := FRows[k].Pos + FRows[k].Size; fy := True; end;
   if not (fx and fy) then Exit;
-  hs := S_(4);
+  hs := Z(4);
   rc := Rect(x - hs, y - hs, x + hs, y + hs);
   Result := (rc.Right <= Width) and (rc.Bottom <= Height);
 end;
@@ -954,7 +977,7 @@ begin
   ts.Opaque := False;
   B.FontStyle := [];
   B.FontName := Theme.SansName;
-  B.FontHeight := S_(Max(10, FFontSize - 1));
+  B.FontHeight := Z(Max(10, FFontSize - 1));
   if FShowColTitles then
   begin
     B.FillRect(0, 0, Width, FTitleH, Pix(Theme.Panel), dmSet);
@@ -1002,9 +1025,9 @@ begin
   vis := Max(1, Length(FRows) - first);
   if total <= vis then Exit;
   trackTop := FTitleH;
-  trackBottom := Height - S_(10);
+  trackBottom := Height - Z(10);
   h := trackBottom - trackTop;
-  th := Max(S_(24), h * vis div total);
+  th := Max(Z(24), h * vis div total);
   tl := trackTop + (h - th) * (FTopRow - first) div Max(1, total - 1);
   thumbTop := tl;
   thumbBottom := tl + th;
@@ -1023,9 +1046,9 @@ begin
   vis := Max(1, Length(FCols) - first);
   if total <= vis then Exit;
   trackLeft := FTitleW;
-  trackRight := Width - S_(10);
+  trackRight := Width - Z(10);
   w := trackRight - trackLeft;
-  tw := Max(S_(24), w * vis div total);
+  tw := Max(Z(24), w * vis div total);
   tl := trackLeft + (w - tw) * (FLeftCol - first) div Max(1, total - 1);
   thumbLeft := tl;
   thumbRight := tl + tw;
@@ -1040,9 +1063,9 @@ begin
   p := Pix(Theme.Muted);
   p.alpha := 150;
   if BarV(a, b2, c, d) then
-    B.FillRoundRectAntialias(Width - S_(8), c, Width - S_(3), d, S_(2), S_(2), p);
+    B.FillRoundRectAntialias(Width - Z(8), c, Width - Z(3), d, Z(2), Z(2), p);
   if BarH(a, b2, c, d) then
-    B.FillRoundRectAntialias(c, Height - S_(8), d, Height - S_(3), S_(2), S_(2), p);
+    B.FillRoundRectAntialias(c, Height - Z(8), d, Height - Z(3), Z(2), Z(2), p);
 end;
 
 { ---- selection and movement ---- }
@@ -1059,7 +1082,7 @@ var
   avail, h, t, k: Integer;
 begin
   { the row r is the last one that is wholly in view: the first row of the view is found going up from it }
-  avail := Height - FTitleH - S_(10);
+  avail := Height - FTitleH - Z(10);
   for k := 0 to FrozenR - 1 do Dec(avail, RowH(k));
   h := RowH(r);
   t := r;
@@ -1071,7 +1094,7 @@ procedure TFlatGrid.FitLeft(c: Integer);
 var
   avail, w, t, k: Integer;
 begin
-  avail := Width - FTitleW - S_(10);
+  avail := Width - FTitleW - Z(10);
   for k := 0 to FrozenC - 1 do Dec(avail, ColW(k));
   w := ColW(c);
   t := c;
@@ -1093,7 +1116,7 @@ begin
     begin
       last := -1;
       for k := 0 to High(FRows) do
-        if FRows[k].Pos + FRows[k].Size <= Height - S_(10) then last := FRows[k].Index;
+        if FRows[k].Pos + FRows[k].Size <= Height - Z(10) then last := FRows[k].Index;
       if (r > last) then FitTop(r);
     end;
   end;
@@ -1104,7 +1127,7 @@ begin
     begin
       last := -1;
       for k := 0 to High(FCols) do
-        if FCols[k].Pos + FCols[k].Size <= Width - S_(10) then last := FCols[k].Index;
+        if FCols[k].Pos + FCols[k].Size <= Width - Z(10) then last := FCols[k].Index;
       if (c > last) then FitLeft(c);
     end;
   end;
@@ -1298,7 +1321,9 @@ function TFlatGrid.DoMouseWheel(Shift: TShiftState; WheelDelta: Integer; MousePo
 begin
   Result := True;
   if FModel = nil then Exit;
-  if ssShift in Shift then
+  if ssCtrl in Shift then
+    Zoom := FZoom + Sign(WheelDelta) * 10
+  else if ssShift in Shift then
     SetLeft(FLeftCol - Sign(WheelDelta) * 2)
   else
     SetTop(FTopRow - Sign(WheelDelta) * 3);
@@ -1321,7 +1346,7 @@ begin
   if FModel = nil then Exit;
   if Button <> mbLeft then begin if not Focused then SetFocus; Exit; end;
   BuildLayout;
-  if (not FEditing) and HandleRect(rc) and (X >= rc.Left - S_(2)) and (X <= rc.Right + S_(2)) and (Y >= rc.Top - S_(2)) and (Y <= rc.Bottom + S_(2)) then
+  if (not FEditing) and HandleRect(rc) and (X >= rc.Left - Z(2)) and (X <= rc.Right + Z(2)) and (Y >= rc.Top - Z(2)) and (Y <= rc.Bottom + Z(2)) then
   begin
     FDrag := 9;
     FFillSrc := Selection;
@@ -1340,7 +1365,7 @@ begin
   if FEditing then CommitEdit;
   FDrag := 0;
   { the scroll bars }
-  if BarV(a, b, t1, t2) and (X >= Width - S_(12)) and (Y >= a) and (Y <= b) then
+  if BarV(a, b, t1, t2) and (X >= Width - Z(12)) and (Y >= a) and (Y <= b) then
   begin
     FDrag := 4;
     FDragStart := Y - t1;
@@ -1348,7 +1373,7 @@ begin
     MouseMove(Shift, X, Y);
     Exit;
   end;
-  if BarH(a, b, t1, t2) and (Y >= Height - S_(12)) and (X >= a) and (X <= b) then
+  if BarH(a, b, t1, t2) and (Y >= Height - Z(12)) and (X >= a) and (X <= b) then
   begin
     FDrag := 5;
     FDragStart := X - t1;
@@ -1360,7 +1385,7 @@ begin
   if FShowColTitles and (Y < FTitleH) and (X >= FTitleW) then
   begin
     for k := 0 to High(FCols) do
-      if FColSizing and (Abs(X - (FCols[k].Pos + FCols[k].Size)) <= S_(3)) then
+      if FColSizing and (Abs(X - (FCols[k].Pos + FCols[k].Size)) <= Z(3)) then
       begin
         if Assigned(FOnSizeBegin) then FOnSizeBegin(Self);
         FDrag := 2; FDragIndex := FCols[k].Index; FDragStart := X; FDragOrigin := FCols[k].Size;
@@ -1389,7 +1414,7 @@ begin
   if FShowRowTitles and (X < FTitleW) and (Y >= FTitleH) then
   begin
     for k := 0 to High(FRows) do
-      if FRowSizing and (Abs(Y - (FRows[k].Pos + FRows[k].Size)) <= S_(3)) then
+      if FRowSizing and (Abs(Y - (FRows[k].Pos + FRows[k].Size)) <= Z(3)) then
       begin
         if Assigned(FOnSizeBegin) then FOnSizeBegin(Self);
         FDrag := 3; FDragIndex := FRows[k].Index; FDragStart := Y; FDragOrigin := FRows[k].Size;
@@ -1423,10 +1448,10 @@ begin
   FLastY := Y;
   dir := 0;
   d := 0;
-  if (Y >= Height - S_(6)) then begin dir := 1; d := Y - (Height - S_(6)); end
-  else if (X >= Width - S_(6)) then begin dir := 2; d := X - (Width - S_(6)); end
-  else if (Y < FTitleH + S_(2)) and (FTopRow > FrozenR) then begin dir := 3; d := FTitleH + S_(2) - Y; end
-  else if (X < FTitleW + S_(2)) and (FLeftCol > FrozenC) then begin dir := 4; d := FTitleW + S_(2) - X; end;
+  if (Y >= Height - Z(6)) then begin dir := 1; d := Y - (Height - Z(6)); end
+  else if (X >= Width - Z(6)) then begin dir := 2; d := X - (Width - Z(6)); end
+  else if (Y < FTitleH + Z(2)) and (FTopRow > FrozenR) then begin dir := 3; d := FTitleH + Z(2) - Y; end
+  else if (X < FTitleW + Z(2)) and (FLeftCol > FrozenC) then begin dir := 4; d := FTitleW + Z(2) - X; end;
   if dir = 0 then begin FTimer.Enabled := False; FEdgeTicks := 0; Exit; end;
   if (not FTimer.Enabled) or (FTimer.Tag <> dir) then FEdgeTicks := 0;
   FTimer.Tag := dir;
@@ -1440,7 +1465,7 @@ function TFlatGrid.EdgeStep(limit: Integer): Integer;
 var
   v: Double;
 begin
-  v := Power(1.025, Min(400, FEdgePx * 96 div Max(1, S_(96)))) * (1 + FEdgeTicks / 20);
+  v := Power(1.025, Min(400, FEdgePx * 96 div Max(1, Z(96)))) * (1 + FEdgeTicks / 20);
   if v > limit then v := limit;
   Result := Max(1, Round(v));
 end;
@@ -1482,12 +1507,12 @@ begin
       end;
     2:
       begin
-        FModel.SetColWidth(FDragIndex, Max(8, (FDragOrigin + X - FDragStart) * 96 div Max(1, Round(96 * Sc))));
+        FModel.SetColWidth(FDragIndex, Max(8, (FDragOrigin + X - FDragStart) * 96 div Max(1, Z(96))));
         Invalid;
       end;
     3:
       begin
-        FModel.SetRowHeight(FDragIndex, Max(8, (FDragOrigin + Y - FDragStart) * 96 div Max(1, Round(96 * Sc))));
+        FModel.SetRowHeight(FDragIndex, Max(8, (FDragOrigin + Y - FDragStart) * 96 div Max(1, Z(96))));
         Invalid;
       end;
     4:
@@ -1520,14 +1545,14 @@ begin
       BuildLayout;
       if FShowColTitles and (Y < FTitleH) and FColSizing then
         for k := 0 to High(FCols) do
-          if Abs(X - (FCols[k].Pos + FCols[k].Size)) <= S_(3) then near := True;
-      if HandleRect(hr) and (X >= hr.Left - S_(2)) and (X <= hr.Right + S_(2)) and (Y >= hr.Top - S_(2)) and (Y <= hr.Bottom + S_(2)) then Cursor := crCross
+          if Abs(X - (FCols[k].Pos + FCols[k].Size)) <= Z(3) then near := True;
+      if HandleRect(hr) and (X >= hr.Left - Z(2)) and (X <= hr.Right + Z(2)) and (Y >= hr.Top - Z(2)) and (Y <= hr.Bottom + Z(2)) then Cursor := crCross
       else if near then Cursor := crSizeWE
       else
       begin
         if FShowRowTitles and (X < FTitleW) and FRowSizing then
           for k := 0 to High(FRows) do
-            if Abs(Y - (FRows[k].Pos + FRows[k].Size)) <= S_(3) then near := True;
+            if Abs(Y - (FRows[k].Pos + FRows[k].Size)) <= Z(3) then near := True;
         if near then Cursor := crSizeNS else Cursor := crDefault;
       end;
     end;
@@ -1622,7 +1647,7 @@ begin
   if st.Italic then Include(fs, fsItalic);
   B.FontStyle := fs;
   if st.FontName <> '' then B.FontName := st.FontName else B.FontName := Theme.SansName;
-  if st.FontSize > 0 then B.FontHeight := Max(6, Round(S_(1) * st.FontSize * 96 / 72)) else B.FontHeight := S_(FFontSize);
+  if st.FontSize > 0 then B.FontHeight := Max(6, Z(Round(st.FontSize * 96 / 72))) else B.FontHeight := Z(FFontSize);
 end;
 
 { the width that shows the longest text of the column (what a double click on its border sets) }
@@ -1641,14 +1666,14 @@ begin
     for r := 0 to Min(lr, FModel.RowCount - 1) do
       if FitFont(B, r, c, txt, wrap) and not wrap then
       begin
-        w := B.TextSize(txt).cx + S_(12);
+        w := B.TextSize(txt).cx + Z(12);
         if w > best then best := w;
       end;
   finally
     B.Free;
   end;
   if best = 0 then Exit;
-  FModel.SetColWidth(c, Max(20, Min(700, Round(best * 100 / Max(1, S_(100))))));
+  FModel.SetColWidth(c, Max(20, Min(700, Round(best * 100 / Max(1, Z(100))))));
   DiscardBitmap;
   Invalid;
 end;
@@ -1671,17 +1696,17 @@ begin
       begin
         if wrap then
         begin
-          cw := Max(S_(20), ColW(c) - S_(8));
-          h := B.TextSize(txt, cw).cy + S_(6);
+          cw := Max(Z(20), ColW(c) - Z(8));
+          h := B.TextSize(txt, cw).cy + Z(6);
         end
-        else h := B.TextSize('Hg').cy + S_(6);
+        else h := B.TextSize('Hg').cy + Z(6);
         if h > best then best := h;
       end;
   finally
     B.Free;
   end;
   if best = 0 then Exit;
-  FModel.SetRowHeight(r, Max(10, Round(best * 100 / Max(1, S_(100)))));
+  FModel.SetRowHeight(r, Max(10, Round(best * 100 / Max(1, Z(100)))));
   DiscardBitmap;
   Invalid;
 end;
@@ -1697,7 +1722,7 @@ begin
   { the border of a title: the size that fits }
   if FShowColTitles and FColSizing and (p.Y < FTitleH) and (p.X >= FTitleW) then
     for k := 0 to High(FCols) do
-      if Abs(p.X - (FCols[k].Pos + FCols[k].Size)) <= S_(3) then
+      if Abs(p.X - (FCols[k].Pos + FCols[k].Size)) <= Z(3) then
       begin
         FDrag := 0;
         AutoFitColumn(FCols[k].Index);
@@ -1705,7 +1730,7 @@ begin
       end;
   if FShowRowTitles and FRowSizing and (p.X < FTitleW) and (p.Y >= FTitleH) then
     for k := 0 to High(FRows) do
-      if Abs(p.Y - (FRows[k].Pos + FRows[k].Size)) <= S_(3) then
+      if Abs(p.Y - (FRows[k].Pos + FRows[k].Size)) <= Z(3) then
       begin
         FDrag := 0;
         AutoFitRow(FRows[k].Index);
@@ -1815,11 +1840,11 @@ begin
   st := DefaultGridStyle;
   FModel.CellStyle(r, c, st);
   FEditor.Font.Name := Theme.SansName;
-  FEditor.Font.Height := -S_(FFontSize);
+  FEditor.Font.Height := -Z(FFontSize);
   FEditor.Color := Theme.Bg;
   FEditor.Font.Color := Theme.Text;
   if replace then FEditor.Text := initial else FEditor.Text := FModel.EditText(r, c) + initial;
-  FEditor.SetBounds(rc.Left + 2, rc.Top + 2, Max(S_(60), rc.Right - rc.Left - 3), Max(S_(16), rc.Bottom - rc.Top - 4));
+  FEditor.SetBounds(rc.Left + 2, rc.Top + 2, Max(Z(60), rc.Right - rc.Left - 3), Max(Z(16), rc.Bottom - rc.Top - 4));
   FEditor.Visible := True;
   FEditing := True;
   FEditOnType := replace;
@@ -1914,14 +1939,14 @@ begin
     bmp := TBGRABitmap.Create(1, 1);
     try
       bmp.FontName := Theme.SansName;
-      bmp.FontHeight := S_(FFontSize);
-      w := bmp.TextSize(FEditor.Text).cx + S_(24);
+      bmp.FontHeight := Z(FFontSize);
+      w := bmp.TextSize(FEditor.Text).cx + Z(24);
     finally
       bmp.Free;
     end;
     w := Max(w, rc.Right - rc.Left - 3);
-    w := Min(w, Width - rc.Left - S_(14));
-    if w <> FEditor.Width then FEditor.Width := Max(S_(60), w);
+    w := Min(w, Width - rc.Left - Z(14));
+    if w <> FEditor.Width then FEditor.Width := Max(Z(60), w);
   end;
   if Assigned(FOnEditChange) then FOnEditChange(Self);
 end;

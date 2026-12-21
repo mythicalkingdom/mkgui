@@ -385,6 +385,15 @@ begin
   g.Up(rc.Left + 4, rc.Top + 4);
   Check(PointProbe.FillCount = 0, 'dragging back inside the selection fills nothing');
 
+  { zoom }
+  g.SelectCell(0, 0);
+  g.CellRect(g.TopRow + 1, g.LeftCol + 1, rc);
+  c := rc.Right - rc.Left;
+  g.Zoom := 200;
+  g.CellRect(g.TopRow + 1, g.LeftCol + 1, rc);
+  Check(Abs((rc.Right - rc.Left) - 2 * c) <= 2, 'at 200% a cell is twice as wide: ' + IntToStr(c) + ' -> ' + IntToStr(rc.Right - rc.Left));
+  g.Zoom := 100;
+
   { sizing to the content }
   F.Model.SetCellText(1, 3, 'a text that is a good deal wider than the usual column of this grid');
   g.AutoFitColumn(3);
