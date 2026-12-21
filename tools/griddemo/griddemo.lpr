@@ -194,8 +194,11 @@ type
   TPointProbeObj = class
     Count, R1, C1, R2, C2: Integer;
     Final: Boolean;
+    FillSrc, FillDst: TRect;
+    FillCount: Integer;
     procedure Query(Sender: TObject; var Allow: Boolean);
     procedure Point(Sender: TObject; ar1, ac1, ar2, ac2: Integer; fin: Boolean);
+    procedure Fill(Sender: TObject; const Src, Dst: TRect);
   end;
 
 var
@@ -204,6 +207,13 @@ var
 procedure TPointProbeObj.Query(Sender: TObject; var Allow: Boolean);
 begin
   Allow := (Sender as TFlatGrid).Editing;
+end;
+
+procedure TPointProbeObj.Fill(Sender: TObject; const Src, Dst: TRect);
+begin
+  FillSrc := Src;
+  FillDst := Dst;
+  Inc(FillCount);
 end;
 
 procedure TPointProbeObj.Point(Sender: TObject; ar1, ac1, ar2, ac2: Integer; fin: Boolean);
@@ -342,6 +352,38 @@ begin
   Check(g.Editing and (g.Row = 20) and (g.Col = 1), 'the selection did not move while pointing');
   g.EndPoint;
   g.CancelEdit;
+
+  { the fill handle }
+  g.FillHandle := True;
+  g.OnFill := @PointProbe.Fill;
+  g.SelectCell(16, 6);
+  g.SelectCell(17, 7, True);
+  Application.ProcessMessages;
+  Check(g.CellRect(17, 7, rc), 'the cell 13,2 is in view: sel ' + IntToStr(g.Selection.Top) + '-' + IntToStr(g.Selection.Bottom) + ' ' + IntToStr(g.Selection.Left) + '-' + IntToStr(g.Selection.Right) + ' top ' + IntToStr(g.TopRow) + ' ' + IntToStr(rc.Right) + ',' + IntToStr(rc.Bottom) + ' w' + IntToStr(g.Width) + ' h' + IntToStr(g.Height));
+  g.Down(rc.Right, rc.Bottom);
+  Check(g.CellRect(22, 7, rc), 'and 18,2');
+  g.Move(rc.Left + 4, rc.Top + 4);
+  g.Up(rc.Left + 4, rc.Top + 4);
+  Check((PointProbe.FillCount = 1) and (PointProbe.FillSrc.Top = 16) and (PointProbe.FillSrc.Bottom = 17), 'dragging the handle down reports the selection: ' + IntToStr(PointProbe.FillCount));
+  Check((PointProbe.FillDst.Bottom = 22) and (PointProbe.FillDst.Right = 7) and (PointProbe.FillDst.Top = 16), 'and the block it makes: ' + IntToStr(PointProbe.FillDst.Bottom));
+  Check((g.Selection.Bottom = 22) and (g.Selection.Top = 16), 'which becomes the selection');
+  g.SelectCell(16, 6);
+  g.SelectCell(17, 7, True);
+  g.CellRect(17, 7, rc);
+  g.Down(rc.Right, rc.Bottom);
+  g.CellRect(17, 9, rc);
+  g.Move(rc.Left + 4, rc.Top + 4);
+  g.Up(rc.Left + 4, rc.Top + 4);
+  Check((PointProbe.FillDst.Right = 9) and (PointProbe.FillDst.Bottom = 17), 'to the right: ' + IntToStr(PointProbe.FillDst.Right));
+  PointProbe.FillCount := 0;
+  g.SelectCell(16, 6);
+  g.SelectCell(17, 7, True);
+  g.CellRect(17, 7, rc);
+  g.Down(rc.Right, rc.Bottom);
+  g.CellRect(16, 6, rc);
+  g.Move(rc.Left + 4, rc.Top + 4);
+  g.Up(rc.Left + 4, rc.Top + 4);
+  Check(PointProbe.FillCount = 0, 'dragging back inside the selection fills nothing');
 end;
 
 begin

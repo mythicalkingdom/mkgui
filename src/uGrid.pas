@@ -85,6 +85,7 @@ type
     R1, C1, R2, C2: Integer;
     Color: Integer;
   end;
+  TGridFillEvent = procedure(Sender: TObject; const Src, Dst: TRect) of object;
   TGridQueryPointEvent = procedure(Sender: TObject; var Allow: Boolean) of object;
   TGridPointEvent = procedure(Sender: TObject; r1, c1, r2, c2: Integer; Final: Boolean) of object;
   TGridEditKeyEvent = procedure(Sender: TObject; var Key: Word; Shift: TShiftState) of object;
@@ -108,7 +109,7 @@ type
     FCols, FRows: TGridSpans;
     FLayoutOk: Boolean;
     FTitleW, FTitleH: Integer;
-    FDrag: Integer;               { 0 none, 1 selecting, 2 column size, 3 row size, 4 bar v, 5 bar h, 6 column titles, 7 row titles }
+    FDrag: Integer;               { 0 none, 1 selecting, 2 column size, 3 row size, 4 bar v, 5 bar h, 6 column titles, 7 row titles, 8 pointing, 9 fill handle }
     FDragIndex, FDragStart, FDragOrigin: Integer;
     FEditor: TEdit;
     FEditing, FEditOnType: Boolean;
@@ -128,6 +129,12 @@ type
     FOnEditorKey: TGridEditKeyEvent;
     FOnEditChange: TNotifyEvent;
     FOnSizeBegin: TNotifyEvent;
+    FFillHandle: Boolean;
+    FFillSrc, FFillDst: TRect;
+    FOnFill: TGridFillEvent;
+    function HandleRect(out rc: TRect): Boolean;
+    procedure DrawFill(B: TBGRABitmap);
+    procedure FillTarget(r, c: Integer);
     procedure EditorChanged(Sender: TObject);
     function QueryPoint: Boolean;
     procedure FirePoint(final: Boolean);
@@ -230,6 +237,10 @@ type
     property OnClear: TNotifyEvent read FOnClear write FOnClear;                  { the Delete key }
     property OnQueryPoint: TGridQueryPointEvent read FOnQueryPoint write FOnQueryPoint;
     property OnPoint: TGridPointEvent read FOnPoint write FOnPoint;
+    { the small square at the bottom right of the selection: dragging it down or to the right asks the program to fill (OnFill gets
+      the selection and the larger block, which becomes the selection) }
+    property FillHandle: Boolean read FFillHandle write FFillHandle default False;
+    property OnFill: TGridFillEvent read FOnFill write FOnFill;
     property OnSizeBegin: TNotifyEvent read FOnSizeBegin write FOnSizeBegin;       { a column or row border is grabbed: the program may remember the sizes }
     property OnEditChange: TNotifyEvent read FOnEditChange write FOnEditChange;      { the text in the cell editor changed }
     property OnEditorKey: TGridEditKeyEvent read FOnEditorKey write FOnEditorKey;     { first look at the keys of the cell editor }
@@ -716,6 +727,7 @@ begin
   if (FrozenR > 0) and (FrozenR < Length(FRows)) then
     B.DrawLineAntialias(FTitleW, FRows[FrozenR].Pos, Width, FRows[FrozenR].Pos, Pix(Theme.Muted), 1);
   DrawHighlights(B);
+  DrawFill(B);
   DrawTitles(B, sel);
   DrawBars(B);
 end;
@@ -828,6 +840,64 @@ begin
     B.Rectangle(rc.Left, rc.Top, rc.Right, rc.Bottom, b2, dmSet);
     B.Rectangle(rc.Left + 1, rc.Top + 1, rc.Right - 1, rc.Bottom - 1, b2, dmSet);
   end;
+end;
+
+function TFlatGrid.HandleRect(out rc: TRect): Boolean;
+var
+  sel: TRect;
+  k, x, y: Integer;
+  fx, fy: Boolean;
+  hs: Integer;
+begin
+  Result := False;
+  if (not FFillHandle) or (FModel = nil) or FEditing or (FSelectMode <> gsCells) then Exit;
+  BuildLayout;
+  sel := Selection;
+  fx := False; fy := False;
+  x := 0; y := 0;
+  for k := 0 to High(FCols) do
+    if FCols[k].Index = sel.Right then begin x := FCols[k].Pos + FCols[k].Size; fx := True; end;
+  for k := 0 to High(FRows) do
+    if FRows[k].Index = sel.Bottom then begin y := FRows[k].Pos + FRows[k].Size; fy := True; end;
+  if not (fx and fy) then Exit;
+  hs := S_(4);
+  rc := Rect(x - hs, y - hs, x + hs, y + hs);
+  Result := (rc.Right <= Width) and (rc.Bottom <= Height);
+end;
+
+procedure TFlatGrid.DrawFill(B: TBGRABitmap);
+var
+  rc: TRect;
+  p: TBGRAPixel;
+begin
+  if FDrag = 9 then
+  begin
+    if SpanRect(FFillDst.Top, FFillDst.Left, FFillDst.Bottom, FFillDst.Right, rc) then
+    begin
+      p := Pix(Theme.Accent);
+      B.Rectangle(rc.Left, rc.Top, rc.Right, rc.Bottom, p, dmSet);
+      B.Rectangle(rc.Left + 1, rc.Top + 1, rc.Right - 1, rc.Bottom - 1, p, dmSet);
+      B.Rectangle(rc.Left + 2, rc.Top + 2, rc.Right - 2, rc.Bottom - 2, BGRA(255, 255, 255, 120), dmDrawWithTransparency);
+    end;
+    Exit;
+  end;
+  if HandleRect(rc) then
+  begin
+    B.FillRect(rc.Left - 1, rc.Top - 1, rc.Right + 1, rc.Bottom + 1, BGRA(255, 255, 255), dmSet);
+    B.FillRect(rc.Left, rc.Top, rc.Right, rc.Bottom, Pix(Theme.Accent), dmSet);
+  end;
+end;
+
+{ the block that dragging to (r, c) makes: the selection grows down or to the right, along the way that is farther }
+procedure TFlatGrid.FillTarget(r, c: Integer);
+var
+  dy, dx: Integer;
+begin
+  FFillDst := FFillSrc;
+  dy := r - FFillSrc.Bottom;
+  dx := c - FFillSrc.Right;
+  if (dy <= 0) and (dx <= 0) then Exit;
+  if dy >= dx then FFillDst.Bottom := r else FFillDst.Right := c;
 end;
 
 procedure TFlatGrid.DrawHighlights(B: TBGRABitmap);
@@ -1232,11 +1302,19 @@ end;
 procedure TFlatGrid.MouseDown(Button: TMouseButton; Shift: TShiftState; X, Y: Integer);
 var
   r, c, k, a, b, t1, t2: Integer;
+  rc: TRect;
 begin
   inherited MouseDown(Button, Shift, X, Y);
   if FModel = nil then Exit;
   if Button <> mbLeft then begin if not Focused then SetFocus; Exit; end;
   BuildLayout;
+  if (not FEditing) and HandleRect(rc) and (X >= rc.Left - S_(2)) and (X <= rc.Right + S_(2)) and (Y >= rc.Top - S_(2)) and (Y <= rc.Bottom + S_(2)) then
+  begin
+    FDrag := 9;
+    FFillSrc := Selection;
+    FFillDst := FFillSrc;
+    Exit;
+  end;
   { pointing: a click on a cell while a formula is typed puts the cell into the formula }
   if (X >= FTitleW) and (Y >= FTitleH) and CellAt(X, Y, r, c) and QueryPoint then
   begin
@@ -1327,6 +1405,7 @@ procedure TFlatGrid.MouseMove(Shift: TShiftState; X, Y: Integer);
 var
   r, c, k, a, b, t1, t2, h, nr: Integer;
   near: Boolean;
+  hr: TRect;
 begin
   inherited MouseMove(Shift, X, Y);
   if FModel = nil then Exit;
@@ -1346,6 +1425,12 @@ begin
           DiscardBitmap;
           if Assigned(FOnSelect) then FOnSelect(Self);
         end;
+      end;
+    9:
+      begin
+        r := RowOf(Y);
+        c := ColOf(X);
+        if (r >= 0) and (c >= 0) then begin FillTarget(r, c); DiscardBitmap; end;
       end;
     8:
       begin
@@ -1394,7 +1479,8 @@ begin
       if FShowColTitles and (Y < FTitleH) and FColSizing then
         for k := 0 to High(FCols) do
           if Abs(X - (FCols[k].Pos + FCols[k].Size)) <= S_(3) then near := True;
-      if near then Cursor := crSizeWE
+      if HandleRect(hr) and (X >= hr.Left - S_(2)) and (X <= hr.Right + S_(2)) and (Y >= hr.Top - S_(2)) and (Y <= hr.Bottom + S_(2)) then Cursor := crCross
+      else if near then Cursor := crSizeWE
       else
       begin
         if FShowRowTitles and (X < FTitleW) and FRowSizing then
@@ -1415,6 +1501,17 @@ begin
   FDrag := 0;
   FTimer.Enabled := False;
   if FModel = nil then Exit;
+  if was = 9 then
+  begin
+    if (FFillDst.Bottom > FFillSrc.Bottom) or (FFillDst.Right > FFillSrc.Right) then
+    begin
+      SelectCell(FFillDst.Top, FFillDst.Left);
+      SelectCell(FFillDst.Bottom, FFillDst.Right, True);
+      if Assigned(FOnFill) then FOnFill(Self, FFillSrc, FFillDst);
+    end;
+    DiscardBitmap;
+    Exit;
+  end;
   if was = 8 then
   begin
     FPointDrag := False;
