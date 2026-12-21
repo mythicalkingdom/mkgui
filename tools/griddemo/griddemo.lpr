@@ -247,7 +247,7 @@ end;
 procedure RunChecks;
 var
   g: TProbe;
-  r, c: Integer;
+  r, c, k, top0: Integer;
   rc: TRect;
 begin
   g := F.Grid;
@@ -384,6 +384,20 @@ begin
   g.Move(rc.Left + 4, rc.Top + 4);
   g.Up(rc.Left + 4, rc.Top + 4);
   Check(PointProbe.FillCount = 0, 'dragging back inside the selection fills nothing');
+
+  { at the edge of the window the view scrolls on while the mouse rests there }
+  g.SelectCell(16, 6);
+  g.SelectCell(17, 7, True);
+  Application.ProcessMessages;
+  g.CellRect(17, 7, rc);
+  PointProbe.FillCount := 0;
+  top0 := g.TopRow;
+  g.Down(rc.Right, rc.Bottom);
+  g.Move(rc.Left, g.Height - 2);
+  for k := 1 to 8 do begin Sleep(70); Application.ProcessMessages; end;
+  g.Up(rc.Left, g.Height - 2);
+  Check(g.TopRow > top0, 'the grid scrolled while dragging at the bottom edge: ' + IntToStr(g.TopRow));
+  Check((PointProbe.FillCount = 1) and (PointProbe.FillDst.Bottom >= g.TopRow + 10), 'and the fill reaches the row at the edge: ' + IntToStr(PointProbe.FillDst.Bottom));
 end;
 
 begin

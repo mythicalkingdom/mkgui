@@ -132,6 +132,8 @@ type
     FFillHandle: Boolean;
     FFillSrc, FFillDst: TRect;
     FOnFill: TGridFillEvent;
+    FLastX, FLastY: Integer;
+    procedure EdgeTimer(X, Y: Integer);
     function HandleRect(out rc: TRect): Boolean;
     procedure DrawFill(B: TBGRABitmap);
     procedure FillTarget(r, c: Integer);
@@ -1401,6 +1403,18 @@ begin
   end;
 end;
 
+{ the mouse is at an edge of the grid while dragging: the timer scrolls it on (1 down, 2 right, 3 up, 4 left) }
+procedure TFlatGrid.EdgeTimer(X, Y: Integer);
+begin
+  FLastX := X;
+  FLastY := Y;
+  if (Y >= Height - S_(6)) then begin FTimer.Tag := 1; FTimer.Enabled := True; end
+  else if (X >= Width - S_(6)) then begin FTimer.Tag := 2; FTimer.Enabled := True; end
+  else if (Y < FTitleH + S_(2)) and (FTopRow > FrozenR) then begin FTimer.Tag := 3; FTimer.Enabled := True; end
+  else if (X < FTitleW + S_(2)) and (FLeftCol > FrozenC) then begin FTimer.Tag := 4; FTimer.Enabled := True; end
+  else FTimer.Enabled := False;
+end;
+
 procedure TFlatGrid.MouseMove(Shift: TShiftState; X, Y: Integer);
 var
   r, c, k, a, b, t1, t2, h, nr: Integer;
@@ -1414,11 +1428,7 @@ begin
       begin
         r := RowOf(Y);
         c := ColOf(X);
-        if (Y >= Height - S_(6)) then begin FTimer.Tag := 1; FTimer.Enabled := True; end
-        else if (X >= Width - S_(6)) then begin FTimer.Tag := 2; FTimer.Enabled := True; end
-        else if (Y < FTitleH + S_(2)) and (FTopRow > FrozenR) then begin FTimer.Tag := 3; FTimer.Enabled := True; end
-        else if (X < FTitleW + S_(2)) and (FLeftCol > FrozenC) then begin FTimer.Tag := 4; FTimer.Enabled := True; end
-        else FTimer.Enabled := False;
+        EdgeTimer(X, Y);
         if (r >= 0) and (c >= 0) and ((r <> FRow) or (c <> FCol)) then
         begin
           FRow := r; FCol := c;
@@ -1428,12 +1438,14 @@ begin
       end;
     9:
       begin
+        EdgeTimer(X, Y);
         r := RowOf(Y);
         c := ColOf(X);
         if (r >= 0) and (c >= 0) then begin FillTarget(r, c); DiscardBitmap; end;
       end;
     8:
       begin
+        EdgeTimer(X, Y);
         r := RowOf(Y);
         c := ColOf(X);
         if (r >= 0) and (c >= 0) and ((r <> FPointR) or (c <> FPointC)) then PointTo(r, c, True);
@@ -1531,8 +1543,28 @@ begin
 end;
 
 procedure TFlatGrid.TimerTick(Sender: TObject);
+var
+  r, c: Integer;
 begin
-  if (FModel = nil) or (FDrag <> 1) then begin FTimer.Enabled := False; Exit; end;
+  if (FModel = nil) or not (FDrag in [1, 8, 9]) then begin FTimer.Enabled := False; Exit; end;
+  if FDrag <> 1 then
+  begin
+    { filling or pointing: the view goes on, and the cell under the mouse is the new end of the drag }
+    case FTimer.Tag of
+      1: SetTop(FTopRow + 1);
+      2: SetLeft(FLeftCol + 1);
+      3: SetTop(FTopRow - 1);
+      4: SetLeft(FLeftCol - 1);
+    end;
+    r := RowOf(Min(Max(FLastY, FTitleH + 1), Height - 1));
+    c := ColOf(Min(Max(FLastX, FTitleW + 1), Width - 1));
+    if (r >= 0) and (c >= 0) then
+    begin
+      if FDrag = 9 then FillTarget(r, c) else if (r <> FPointR) or (c <> FPointC) then PointTo(r, c, True);
+    end;
+    DiscardBitmap;
+    Exit;
+  end;
   case FTimer.Tag of
     1: begin SetTop(FTopRow + 1); FRow := Min(FModel.RowCount - 1, FRow + 1); end;
     2: begin SetLeft(FLeftCol + 1); FCol := Min(FModel.ColCount - 1, FCol + 1); end;
