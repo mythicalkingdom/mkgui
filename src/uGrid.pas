@@ -126,6 +126,8 @@ type
     FOnQueryPoint: TGridQueryPointEvent;
     FOnPoint: TGridPointEvent;
     FOnEditorKey: TGridEditKeyEvent;
+    FOnEditChange: TNotifyEvent;
+    procedure EditorChanged(Sender: TObject);
     function QueryPoint: Boolean;
     procedure FirePoint(final: Boolean);
     function SpanRect(r1, c1, r2, c2: Integer; out rc: TRect): Boolean;
@@ -227,6 +229,7 @@ type
     property OnClear: TNotifyEvent read FOnClear write FOnClear;                  { the Delete key }
     property OnQueryPoint: TGridQueryPointEvent read FOnQueryPoint write FOnQueryPoint;
     property OnPoint: TGridPointEvent read FOnPoint write FOnPoint;
+    property OnEditChange: TNotifyEvent read FOnEditChange write FOnEditChange;      { the text in the cell editor changed }
     property OnEditorKey: TGridEditKeyEvent read FOnEditorKey write FOnEditorKey;     { first look at the keys of the cell editor }
     property OnEditState: TNotifyEvent read FOnEditState write FOnEditState;     { the cell editor opened or closed (Editing) }
   end;
@@ -428,6 +431,7 @@ begin
   FEditor.BorderStyle := bsNone;
   FEditor.OnKeyDown := @EditorKeyDown;
   FEditor.OnExit := @EditorExit;
+  FEditor.OnChange := @EditorChanged;
   FTimer := TTimer.Create(Self);
   FTimer.Enabled := False;
   FTimer.Interval := 60;
@@ -1635,6 +1639,30 @@ begin
   Key := 0;
   CommitEdit;
   SelectCell(FEditR + dr, FEditC + dc);
+end;
+
+procedure TFlatGrid.EditorChanged(Sender: TObject);
+var
+  rc: TRect;
+  w: Integer;
+  bmp: TBGRABitmap;
+begin
+  { the editor grows to the right with what is typed }
+  if FEditing and CellRect(FEditR, FEditC, rc) then
+  begin
+    bmp := TBGRABitmap.Create(1, 1);
+    try
+      bmp.FontName := Theme.SansName;
+      bmp.FontHeight := S_(FFontSize);
+      w := bmp.TextSize(FEditor.Text).cx + S_(24);
+    finally
+      bmp.Free;
+    end;
+    w := Max(w, rc.Right - rc.Left - 3);
+    w := Min(w, Width - rc.Left - S_(14));
+    if w <> FEditor.Width then FEditor.Width := Max(S_(60), w);
+  end;
+  if Assigned(FOnEditChange) then FOnEditChange(Self);
 end;
 
 procedure TFlatGrid.EditorExit(Sender: TObject);
