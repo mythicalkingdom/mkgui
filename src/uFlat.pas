@@ -114,7 +114,7 @@ type
   end;
 
   { a picture instead of text: the lines of text of the four alignments }
-  TToolGlyph = (tgNone, tgLeft, tgCenter, tgRight, tgJustify, tgBorder);
+  TToolGlyph = (tgNone, tgLeft, tgCenter, tgRight, tgJustify, tgBorder, tgWrap);
 
   TFlatTool = class(TBGRAVirtualScreen)
   private
@@ -663,6 +663,19 @@ begin
   B.FontHeight := S_(16);
   B.FontStyle := FStyle;
   if FDown then c := Pix(Theme.Accent) else c := Pix(Theme.Text);
+  if FGlyph = tgWrap then
+  begin
+    { a long line of text, then an arrow that bends down and back under it to a short second line }
+    gw := S_(18);
+    lx := (Width - gw) div 2;
+    ly := (Height - S_(16)) div 2;
+    B.FillRect(lx, ly, lx + gw, ly + Max(1, S_(2)), BGRA(c.red, c.green, c.blue, 170), dmDrawWithTransparency);
+    B.FillRect(lx + gw - S_(2), ly, lx + gw, ly + S_(9), c, dmSet);
+    B.FillRect(lx + S_(6), ly + S_(8), lx + gw, ly + S_(10), c, dmSet);
+    B.FillPolyAntialias([PointF(lx + S_(2), ly + S_(9)), PointF(lx + S_(8), ly + S_(5.5)), PointF(lx + S_(8), ly + S_(12.5))], c);
+    B.FillRect(lx, ly + S_(14), lx + S_(10), ly + S_(14) + Max(1, S_(2)), BGRA(c.red, c.green, c.blue, 170), dmDrawWithTransparency);
+    Exit;
+  end;
   if FGlyph = tgBorder then
   begin
     { a square with its cross dotted, and a small arrow: the list of borders opens under it }
