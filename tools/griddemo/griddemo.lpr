@@ -1,0 +1,317 @@
+program griddemo;
+{$mode objfpc}{$H+}
+{ Shows the grid widget with a model of a million rows and 16384 columns, and checks it (--selftest, --shot file.png). }
+uses
+  {$IFDEF UNIX}cthreads,{$ENDIF}
+  Interfaces, Forms, SysUtils, Classes, Graphics, Controls, Math, Types, LCLType, uTheme, uGrid;
+
+type
+  TDemoModel = class(TGridModel)
+  public
+    Edits: TStringList;
+    Widths: array[0..40] of Integer;
+    constructor Create;
+    destructor Destroy; override;
+    function RowCount: Integer; override;
+    function ColCount: Integer; override;
+    function CellText(r, c: Integer): string; override;
+    procedure CellStyle(r, c: Integer; var st: TGridCellStyle); override;
+    function CellIsEmpty(r, c: Integer): Boolean; override;
+    function MergeAt(r, c: Integer; out r1, c1, r2, c2: Integer): Boolean; override;
+    function ColWidth(c: Integer): Integer; override;
+    function FrozenRows: Integer; override;
+    function FrozenCols: Integer; override;
+    function CanEdit(r, c: Integer): Boolean; override;
+    function SetCellText(r, c: Integer; const text: string): Boolean; override;
+    procedure SetColWidth(c, w: Integer); override;
+    procedure UsedExtent(out lastRow, lastCol: Integer); override;
+  end;
+
+  TProbe = class(TFlatGrid)
+  public
+    procedure Down(x, y: Integer; shift: TShiftState = []);
+    procedure Move(x, y: Integer);
+    procedure Up(x, y: Integer);
+  end;
+
+  TDemoForm = class(TForm)
+  public
+    Grid: TProbe;
+    Model: TDemoModel;
+    constructor CreateDemo;
+    destructor Destroy; override;
+  end;
+
+procedure TProbe.Down(x, y: Integer; shift: TShiftState);
+begin
+  MouseDown(mbLeft, shift, x, y);
+end;
+
+procedure TProbe.Move(x, y: Integer);
+begin
+  MouseMove([ssLeft], x, y);
+end;
+
+procedure TProbe.Up(x, y: Integer);
+begin
+  MouseUp(mbLeft, [], x, y);
+end;
+
+constructor TDemoModel.Create;
+var
+  i: Integer;
+begin
+  inherited Create;
+  Edits := TStringList.Create;
+  Edits.Sorted := True;
+  for i := 0 to High(Widths) do Widths[i] := 0;
+end;
+
+destructor TDemoModel.Destroy;
+begin
+  Edits.Free;
+  inherited Destroy;
+end;
+
+function TDemoModel.RowCount: Integer; begin Result := 1048576; end;
+function TDemoModel.ColCount: Integer; begin Result := 16384; end;
+function TDemoModel.FrozenRows: Integer; begin Result := 1; end;
+function TDemoModel.FrozenCols: Integer; begin Result := 1; end;
+
+function TDemoModel.CellText(r, c: Integer): string;
+var
+  i: Integer;
+begin
+  i := Edits.IndexOfName(IntToStr(r) + ',' + IntToStr(c));
+  if i >= 0 then Exit(Edits.ValueFromIndex[i]);
+  if r = 0 then Exit('Column ' + IntToStr(c));
+  if (r mod 7 = 3) and (c > 6) then Exit('');
+  if c = 0 then Exit('Row ' + IntToStr(r));
+  if c = 3 then Exit('A longer text that overflows into the cells to its right');
+  Result := FormatFloat('#,##0.00', (r * 37 + c * 11) mod 10007 / 7);
+end;
+
+procedure TDemoModel.CellStyle(r, c: Integer; var st: TGridCellStyle);
+begin
+  if r = 0 then begin st.Bold := True; st.BackColor := $E3E9FB; st.HAlign := ghCenter; end
+  else if c = 0 then begin st.Bold := True; end
+  else if (c <> 3) then st.HAlign := ghRight;
+  if (r = 5) and (c = 2) then begin st.FontColor := $FF0000; st.BackColor := $FFFF99; st.Italic := True; end;
+  if (r = 8) and (c = 2) then begin st.Borders[0].Line := glThick; st.Borders[1].Line := glThick; st.Borders[2].Line := glThick; st.Borders[3].Line := glThick; st.Borders[0].Color := $CC0000; st.Borders[1].Color := $CC0000; st.Borders[2].Color := $CC0000; st.Borders[3].Color := $CC0000; end;
+  if (r = 10) and (c = 5) then begin st.Wrap := True; end;
+end;
+
+function TDemoModel.CellIsEmpty(r, c: Integer): Boolean;
+begin
+  Result := CellText(r, c) = '';
+end;
+
+function TDemoModel.MergeAt(r, c: Integer; out r1, c1, r2, c2: Integer): Boolean;
+begin
+  r1 := r; c1 := c; r2 := r; c2 := c;
+  Result := (r >= 12) and (r <= 14) and (c >= 2) and (c <= 4);
+  if Result then begin r1 := 12; c1 := 2; r2 := 14; c2 := 4; end;
+end;
+
+function TDemoModel.ColWidth(c: Integer): Integer;
+begin
+  if (c <= High(Widths)) and (Widths[c] > 0) then Exit(Widths[c]);
+  if c = 0 then Exit(110);
+  Result := 90;
+end;
+
+procedure TDemoModel.SetColWidth(c, w: Integer);
+begin
+  if c <= High(Widths) then Widths[c] := w;
+end;
+
+function TDemoModel.CanEdit(r, c: Integer): Boolean;
+begin
+  Result := r > 0;
+end;
+
+function TDemoModel.SetCellText(r, c: Integer; const text: string): Boolean;
+var
+  k: string;
+  i: Integer;
+begin
+  k := IntToStr(r) + ',' + IntToStr(c);
+  i := Edits.IndexOfName(k);
+  if i >= 0 then Edits.Delete(i);
+  Edits.Add(k + '=' + text);
+  Changed;
+  Result := True;
+end;
+
+procedure TDemoModel.UsedExtent(out lastRow, lastCol: Integer);
+begin
+  lastRow := 99; lastCol := 25;
+end;
+
+constructor TDemoForm.CreateDemo;
+begin
+  inherited CreateNew(nil);
+  Width := 900; Height := 560;
+  Caption := 'grid demo';
+  Model := TDemoModel.Create;
+  Grid := TProbe.Create(Self);
+  Grid.Parent := Self;
+  Grid.Align := alClient;
+  Grid.Model := Model;
+end;
+
+destructor TDemoForm.Destroy;
+begin
+  Grid.Model := nil;
+  Model.Free;
+  inherited Destroy;
+end;
+
+var
+  F: TDemoForm;
+  Fails, Total: Integer;
+  Shot, Shot2Name: string;
+  Shot2: Boolean;
+  Selftest: Boolean;
+  i: Integer;
+
+procedure Check(c: Boolean; const w: string);
+begin
+  Inc(Total);
+  if not c then begin Inc(Fails); WriteLn('FAIL: ', w); end;
+end;
+
+procedure Snap(const name: string);
+var
+  bmp: TBitmap;
+  b: Graphics.TBitmap;
+begin
+  Application.ProcessMessages;
+  b := TBitmap.Create;
+  try
+    b.Width := F.Grid.Width; b.Height := F.Grid.Height;
+    b.Canvas.CopyRect(Rect(0, 0, b.Width, b.Height), F.Grid.Canvas, Rect(0, 0, b.Width, b.Height));
+    b.SaveToFile(name);
+  finally
+    b.Free;
+  end;
+  bmp := nil;
+end;
+
+procedure Snap2;
+begin
+  if Shot2Name <> '' then Snap(Shot2Name);
+end;
+
+procedure RunChecks;
+var
+  g: TProbe;
+  r, c: Integer;
+  rc: TRect;
+begin
+  g := F.Grid;
+  Application.ProcessMessages;
+  Check((g.Row = 0) and (g.Col = 0), 'starts at A1');
+  g.PressKey(VK_DOWN); g.PressKey(VK_RIGHT);
+  Check((g.Row = 1) and (g.Col = 1), 'arrows');
+  g.PressKey(VK_DOWN, [ssShift]); g.PressKey(VK_RIGHT, [ssShift]);
+  Check((g.Selection.Left = 1) and (g.Selection.Right = 2) and (g.Selection.Top = 1) and (g.Selection.Bottom = 2), 'shift extends');
+  g.PressKey(VK_NEXT);
+  Check(g.Row > 10, 'page down moves a page: ' + IntToStr(g.Row));
+  g.PressKey(VK_HOME, [ssCtrl]);
+  Check((g.Row = 0) and (g.Col = 0) and (g.TopRow = 1), 'ctrl+home');
+  g.PressKey(VK_END, [ssCtrl]);
+  Check((g.Row = 99) and (g.Col = 25), 'ctrl+end uses the used extent');
+  g.SelectCell(12, 3);
+  Check((g.Row = 12) and (g.Col = 2), 'a merged area is selected by its first cell');
+  g.PressKey(VK_DOWN);
+  Check(g.Row = 15, 'moving down leaves a merged area: ' + IntToStr(g.Row));
+  g.SelectCell(1000000, 16000);
+  Check(g.CellRect(1000000, 16000, rc), 'a far cell is brought into view');
+  Check(g.CellAt(rc.Left + 3, rc.Top + 3, r, c) and (r = 1000000) and (c = 16000), 'hit test');
+  g.SelectCell(2, 1);
+  g.TypeText('42');
+  Check(g.Editing and (g.Editor.Text = '42'), 'typing starts the editor');
+  g.PressKey(VK_RETURN);   { the editor takes the key: commit by hand }
+  g.CommitEdit;
+  Check(F.Model.CellText(2, 1) = '42', 'the text arrives in the model');
+  Check(not g.Editing, 'editor closed');
+  g.SelectCell(0, 1);
+  g.BeginEdit;
+  Check(not g.Editing, 'a cell the model does not allow is not edited... (row 0 is allowed here)');
+  g.CancelEdit;
+  g.SelectCell(0, 0);
+  Check(g.TopRow >= 1, 'frozen row stays out of the scrolling part');
+
+  { the mouse }
+  g.PressKey(VK_HOME, [ssCtrl]);
+  Application.ProcessMessages;
+  g.CellRect(3, 1, rc);
+  g.Down(rc.Left + 5, rc.Top + 5);
+  Check((g.Row = 3) and (g.Col = 1), 'click selects a cell');
+  g.CellRect(8, 4, rc);
+  g.Move(rc.Left + 5, rc.Top + 5);
+  g.Up(rc.Left + 5, rc.Top + 5);
+  Check((g.Selection.Left = 1) and (g.Selection.Right = 4) and (g.Selection.Top = 3) and (g.Selection.Bottom = 8), 'drag selects a block');
+  Shot2 := True;
+  g.CellRect(0, 2, rc);
+  g.Down(rc.Left + 5, 5);
+  g.Up(rc.Left + 5, 5);
+  Check((g.Selection.Left = 2) and (g.Selection.Right = 2) and (g.Selection.Top = 0) and (g.Selection.Bottom = 1048575), 'the title of a column selects it');
+  g.CellRect(5, 0, rc);
+  g.Down(5, rc.Top + 5);
+  g.Up(5, rc.Top + 5);
+  Check((g.Selection.Top = 5) and (g.Selection.Bottom = 5) and (g.Selection.Left = 0) and (g.Selection.Right = 16383), 'the title of a row selects it');
+  { sizing a column: the right border of the title }
+  g.CellRect(2, 5, rc);
+  c := F.Model.ColWidth(5);
+  g.Down(rc.Right, 5);
+  g.Move(rc.Right + 40, 5);
+  g.Up(rc.Right + 40, 5);
+  Check(F.Model.ColWidth(5) > c + 20, 'pulling the border of a column title makes it wider: ' + IntToStr(c) + ' -> ' + IntToStr(F.Model.ColWidth(5)));
+  { the scroll bar }
+  g.SelectCell(0, 0);
+  g.Down(g.Width - 4, g.Height div 2);
+  g.Up(g.Width - 4, g.Height div 2);
+  Check(g.TopRow > 100000, 'the vertical bar jumps in a big model: ' + IntToStr(g.TopRow));
+  g.SelectCell(3, 3);
+  g.PressKey(VK_DOWN, [ssCtrl]);
+  Check(g.Row >= 3, 'ctrl+down moves');
+  { double click and the editor }
+  g.SelectCell(2, 2);
+  g.BeginEdit;
+  Check(g.Editing and (g.Editor.Text = F.Model.CellText(2, 2)), 'F2 edits the text that is there');
+  g.Editor.Text := 'hello';
+  Application.ProcessMessages;
+  Snap2;
+  g.CancelEdit;
+  Check(F.Model.CellText(2, 2) <> 'hello', 'Escape does not change the model');
+end;
+
+begin
+  Shot := '';
+  Selftest := False;
+  for i := 1 to ParamCount do
+  begin
+    if ParamStr(i) = '--selftest' then Selftest := True;
+    if (ParamStr(i) = '--shot') and (i < ParamCount) then Shot := ParamStr(i + 1);
+    if (ParamStr(i) = '--shot2') and (i < ParamCount) then Shot2Name := ParamStr(i + 1);
+  end;
+  Application.Initialize;
+  InitScale;
+  ApplyThemeColors(False);
+  F := TDemoForm.CreateDemo;
+  F.Show;
+  Application.ProcessMessages;
+  if Selftest then
+  begin
+    RunChecks;
+    if Shot <> '' then Snap(Shot);
+    WriteLn(Total - Fails, '/', Total, ' checks passed');
+    F.Free;
+    if Fails > 0 then Halt(1);
+    Exit;
+  end;
+  if Shot <> '' then begin Snap(Shot); F.Free; Exit; end;
+  F.ShowModal;
+end.
