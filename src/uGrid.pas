@@ -38,7 +38,17 @@ type
     Wrap: Boolean;
     Indent: Integer;              { 96 dpi pixels }
     Borders: array[0..3] of TGridBorder;     { left, right, top, bottom }
+    BarPart: Double;              { a bar behind the text, as a part 0..1 of the cell's width; -1 none }
+    BarColor: Integer;
+    IconSet, Icon: Integer;       { a small sign at the left: set 0 arrows, 1 lights, 2 symbols, 3 flags; Icon 0..2, -1 none }
   end;
+
+  { one filled shape of a cell's sign, in a square of side 1 }
+  TGridIconShape = record
+    Color: Integer;
+    Pts: array of TPointF;
+  end;
+  TGridIconShapes = array of TGridIconShape;
 
   TGridModel = class
   private
@@ -56,6 +66,8 @@ type
     function CellText(r, c: Integer): string; virtual; abstract;
     { the look of a cell; st arrives as the default (DefaultGridStyle) }
     procedure CellStyle(r, c: Integer; var st: TGridCellStyle); virtual;
+    { before the cells are drawn: what a model works out once for all of them is worked out afresh }
+    procedure BeginPaint; virtual;
     { for Ctrl+arrow: stops at the edge of a block of cells that have something in them }
     function CellIsEmpty(r, c: Integer): Boolean; virtual;
     { the cell that holds the content of a merged area; False when the cell is on its own }
@@ -305,8 +317,71 @@ type
 
 function DefaultGridStyle: TGridCellStyle;
 function GridColumnLetters(c: Integer): string;
+function GridIconShapes(iconSet, icon: Integer): TGridIconShapes;
 
 implementation
+
+function GridIconShapes(iconSet, icon: Integer): TGridIconShapes;
+const
+  Hue: array[0..2] of Integer = ($D9433A, $E8A21A, $2F9E57);
+
+  procedure Add(color: Integer; const xy: array of Double);
+  var
+    n, k: Integer;
+  begin
+    n := Length(Result);
+    SetLength(Result, n + 1);
+    Result[n].Color := color;
+    SetLength(Result[n].Pts, Length(xy) div 2);
+    for k := 0 to High(Result[n].Pts) do Result[n].Pts[k] := PointF(xy[2 * k], xy[2 * k + 1]);
+  end;
+
+  procedure Disc(color: Integer);
+  var
+    n, k: Integer;
+  begin
+    n := Length(Result);
+    SetLength(Result, n + 1);
+    Result[n].Color := color;
+    SetLength(Result[n].Pts, 16);
+    for k := 0 to 15 do Result[n].Pts[k] := PointF(0.5 + 0.46 * Cos(k * Pi / 8), 0.5 + 0.46 * Sin(k * Pi / 8));
+  end;
+
+var
+  col: Integer;
+begin
+  Result := nil;
+  if (icon < 0) or (icon > 2) then exit;
+  col := Hue[icon];
+  case iconSet of
+    1: Disc(col);
+    2: case icon of
+         0: Add(col, [0.22, 0.08, 0.5, 0.36, 0.78, 0.08, 0.92, 0.22, 0.64, 0.5, 0.92, 0.78, 0.78, 0.92, 0.5, 0.64,
+              0.22, 0.92, 0.08, 0.78, 0.36, 0.5, 0.08, 0.22]);
+         1: begin
+              Add(col, [0.38, 0.05, 0.62, 0.05, 0.58, 0.66, 0.42, 0.66]);
+              Add(col, [0.38, 0.76, 0.62, 0.76, 0.62, 0.97, 0.38, 0.97]);
+            end;
+       else
+         Add(col, [0.05, 0.52, 0.2, 0.38, 0.4, 0.58, 0.8, 0.14, 0.95, 0.28, 0.4, 0.88]);
+       end;
+    3: begin
+         Add($555555, [0.12, 0.05, 0.24, 0.05, 0.24, 0.97, 0.12, 0.97]);
+         Add(col, [0.24, 0.08, 0.94, 0.3, 0.24, 0.54]);
+       end;
+  else
+    case icon of
+      0: Add(col, [0.3, 0.05, 0.7, 0.05, 0.7, 0.5, 0.95, 0.5, 0.5, 0.96, 0.05, 0.5, 0.3, 0.5]);
+      1: Add(col, [0.05, 0.3, 0.5, 0.3, 0.5, 0.05, 0.96, 0.5, 0.5, 0.95, 0.5, 0.7, 0.05, 0.7]);
+    else
+      Add(col, [0.5, 0.04, 0.95, 0.5, 0.7, 0.5, 0.7, 0.95, 0.3, 0.95, 0.3, 0.5, 0.05, 0.5]);
+    end;
+  end;
+end;
+
+procedure TGridModel.BeginPaint;
+begin
+end;
 
 function DefaultGridStyle: TGridCellStyle;
 var
@@ -320,6 +395,10 @@ begin
   Result.Strike := False;
   Result.FontColor := -1;
   Result.BackColor := -1;
+  Result.BarPart := -1;
+  Result.BarColor := -1;
+  Result.IconSet := 0;
+  Result.Icon := -1;
   Result.HAlign := ghAuto;
   Result.VAlign := gvMiddle;
   Result.Wrap := False;
@@ -807,6 +886,7 @@ begin
   B.FontQuality := fqFineAntialiasing;
   B.FontName := Theme.SansName;
   if FModel = nil then Exit;
+  FModel.BeginPaint;
   BuildLayout;
   sel := Selection;
   SetLength(done, 0);
@@ -860,6 +940,9 @@ var
   inSel: Boolean;
   tw, nc, k, x: Integer;
   r1, c1, r2, c2: Integer;
+  shapes: TGridIconShapes;
+  pts: array of TPointF;
+  s, p, iconW: Integer;
   a, b2: TBGRAPixel;
 
   procedure Side(i: Integer);
@@ -895,6 +978,27 @@ begin
   { the grid lines }
   B.FillRect(rc.Left, rc.Bottom - 1, rc.Right, rc.Bottom, Pix(Theme.Line), dmSet);
   B.FillRect(rc.Right - 1, rc.Top, rc.Right, rc.Bottom, Pix(Theme.Line), dmSet);
+  if st.BarPart >= 0 then
+  begin
+    a := RgbPix(st.BarColor);
+    a.alpha := 120;
+    B.FillRect(rc.Left + Z(2), rc.Top + Z(2), rc.Left + Z(2) + Round((rc.Right - rc.Left - Z(5)) * st.BarPart), rc.Bottom - Z(3),
+      a, dmDrawWithTransparency);
+  end;
+  iconW := 0;
+  if st.Icon >= 0 then
+  begin
+    iconW := Max(4, Min(Z(12), rc.Bottom - rc.Top - Z(5)));
+    shapes := GridIconShapes(st.IconSet, st.Icon);
+    for s := 0 to High(shapes) do
+    begin
+      SetLength(pts, Length(shapes[s].Pts));
+      for p := 0 to High(pts) do
+        pts[p] := PointF(rc.Left + Z(4) + shapes[s].Pts[p].x * iconW, (rc.Top + rc.Bottom - iconW) / 2 + shapes[s].Pts[p].y * iconW);
+      B.FillPolyAntialias(pts, RgbPix(shapes[s].Color));
+    end;
+    Inc(iconW, Z(4));
+  end;
   txt := FModel.CellText(r, c);
   if txt <> '' then
   begin
@@ -924,7 +1028,7 @@ begin
     else
       ts.Alignment := taLeftJustify;
     end;
-    tr := Rect(rc.Left + Z(4) + Z(st.Indent), rc.Top + Z(1), rc.Right - Z(4), rc.Bottom - Z(1));
+    tr := Rect(rc.Left + Z(4) + Z(st.Indent) + iconW, rc.Top + Z(1), rc.Right - Z(4), rc.Bottom - Z(1));
     if FModel.CellButton(r, c) > 0 then tr.Right := Min(tr.Right, ButtonRect(rc).Left - Z(2));
     { text that is wider than its cell runs over the empty cells on its right }
     if FOverflowText and (not st.Wrap) and (ts.Alignment = taLeftJustify) and (not FModel.MergeAt(r, c, r1, c1, r2, c2)) then
