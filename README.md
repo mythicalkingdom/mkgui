@@ -10,7 +10,7 @@ GPL-3.0-or-later.
 | uTheme | light and dark palettes (`Theme`), HiDPI scale (`S_`), colour helpers, `PickFont`, the settings file (`GetSetting`/`PutSetting`, named after the program's executable) |
 | uFlat | menu bar with drop-downs and shortcuts, tool buttons, combo box, pop-up list, list view, colour palette, status strip, tooltips |
 | uTabs | `TFlatTabs`, the strip of document tabs |
-| uGrid | `TFlatGrid`, a grid of cells for any rows-and-columns data (spreadsheet, database table, log), fed by a `TGridModel`: titles, frozen rows and columns, merged cells, styles, selection, mouse and keys, thin scroll bars, column and row sizing, cell editor |
+| uGrid | `TFlatGrid`, a grid of cells for any rows-and-columns data (spreadsheet, database table, log), fed by a `TGridModel`: titles, frozen rows and columns, merged cells, styles, selection, mouse and keys, thin scroll bars, column and row sizing, cell editor, floating objects (charts, pictures) that are moved and sized with the mouse |
 | uLinkDlg | the hyperlink dialog (`LinkDialog`, `NormalizeUrl`) |
 
 ## Use

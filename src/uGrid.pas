@@ -73,6 +73,15 @@ type
     { the last cell that has something in it: Ctrl+End }
     procedure UsedExtent(out lastRow, lastCol: Integer); virtual;
 
+    { things that float over the cells (charts, pictures), drawn in order, the last on top.  An object's top left corner is
+      (dx, dy) inside cell (r, c); dx, dy, w, h are pixels at 96 dpi and 100 %.  The grid selects, moves and sizes them
+      with the mouse and keys and says so with SetObjectPlace }
+    function ObjectCount: Integer; virtual;
+    procedure ObjectPlace(i: Integer; out r, c, dx, dy, w, h: Integer); virtual;
+    procedure SetObjectPlace(i, r, c, dx, dy, w, h: Integer); virtual;
+    { draws object i into rc of B (B clips to the cells); scale is screen pixels for one pixel at 96 dpi and 100 % }
+    procedure DrawObject(i: Integer; B: TBGRABitmap; const rc: TRect; scale: Double); virtual;
+
     { editing: CanEdit says yes or no for a cell; EditText is what the editor starts with (the formula, not its value);
       SetCellText gets what the user typed and returns False to refuse it }
     function CanEdit(r, c: Integer): Boolean; virtual;
@@ -95,6 +104,7 @@ type
   TGridEditKeyEvent = procedure(Sender: TObject; var Key: Word; Shift: TShiftState) of object;
   TGridTitleEvent = procedure(Sender: TObject; IsColumn: Boolean; Index: Integer; Button: TMouseButton) of object;
   TGridCellEvent = procedure(Sender: TObject; r, c: Integer) of object;
+  TGridObjectEvent = procedure(Sender: TObject; Index: Integer) of object;
 
   TGridSpan = record
     Index, Pos, Size: Integer;
@@ -141,7 +151,23 @@ type
     FFillSrc, FFillDst: TRect;
     FOnFill: TGridFillEvent;
     FLastX, FLastY: Integer;
+    FObj: Integer;                    { the selected object, -1 none }
+    FObjRect, FObjFrom: TRect;        { while one is dragged: where it is now, and where the drag began }
+    FObjHandle: Integer;              { while one is sized: the handle, 0..7 clockwise from the top left }
+    FGrabX, FGrabY: Integer;
+    FOnObjectSelect: TNotifyEvent;
+    FOnObjectDblClick, FOnObjectDelete: TGridObjectEvent;
     FEdgePx, FEdgeTicks: Integer;     { how far past the edge the mouse is (pixels), and how many timer ticks it has stayed there }
+    function ColLeft(c: Integer): Integer;
+    function RowTop(r: Integer): Integer;
+    procedure PlaceAt(x, y: Integer; out r, c, dx, dy: Integer);
+    function ObjectAt(X, Y: Integer): Integer;
+    function HandleAt(X, Y: Integer): Integer;
+    procedure DrawObjects(B: TBGRABitmap);
+    procedure DragObject(X, Y: Integer);
+    procedure PutObject(const rc: TRect; sized: Boolean);
+    function ObjectKey(var Key: Word; Shift: TShiftState): Boolean;
+    procedure SetObj(v: Integer);
     function EdgeStep(limit: Integer): Integer;
     procedure EdgeTimer(X, Y: Integer);
     function HandleRect(out rc: TRect): Boolean;
@@ -224,6 +250,12 @@ type
     { blocks drawn with a colour round them (the references of the formula being typed) }
     procedure SetHighlights(const h: array of TGridHighlight);
     property EnterMode: Boolean read GetEnterMode;     { the editor was started by typing: arrows leave it }
+    { floating objects (see TGridModel.ObjectCount): the selected one (-1 none), where one is on the control }
+    property SelectedObject: Integer read FObj write SetObj;
+    function ObjectRect(i: Integer): TRect;
+    property OnObjectSelect: TNotifyEvent read FOnObjectSelect write FOnObjectSelect;
+    property OnObjectDblClick: TGridObjectEvent read FOnObjectDblClick write FOnObjectDblClick;   { also the Enter key }
+    property OnObjectDelete: TGridObjectEvent read FOnObjectDelete write FOnObjectDelete;          { the Delete key }
     { keys, for the program and for tests }
     procedure PressKey(Key: Word; Shift: TShiftState = []);
     procedure TypeText(const s: string);
@@ -424,6 +456,24 @@ begin
   Result := 0;
 end;
 
+function TGridModel.ObjectCount: Integer;
+begin
+  Result := 0;
+end;
+
+procedure TGridModel.ObjectPlace(i: Integer; out r, c, dx, dy, w, h: Integer);
+begin
+  r := 0; c := 0; dx := 0; dy := 0; w := 0; h := 0;
+end;
+
+procedure TGridModel.SetObjectPlace(i, r, c, dx, dy, w, h: Integer);
+begin
+end;
+
+procedure TGridModel.DrawObject(i: Integer; B: TBGRABitmap; const rc: TRect; scale: Double);
+begin
+end;
+
 procedure TGridModel.UsedExtent(out lastRow, lastCol: Integer);
 begin
   lastRow := RowCount - 1;
@@ -457,6 +507,7 @@ end;
 
 constructor TFlatGrid.Create(AOwner: TComponent);
 begin
+  FObj := -1;
   inherited Create(AOwner);
   FHintR := -1;
   FHintC := -1;
@@ -522,6 +573,7 @@ begin
     FCol := Max(0, Min(FCol, FModel.ColCount - 1));
     FTopRow := Max(FrozenR, Min(FTopRow, Max(FrozenR, FModel.RowCount - 1)));
     FLeftCol := Max(FrozenC, Min(FLeftCol, Max(FrozenC, FModel.ColCount - 1)));
+    if FObj >= FModel.ObjectCount then FObj := -1;
   end;
   Invalid;
 end;
@@ -531,6 +583,7 @@ begin
   if FModel = v then Exit;
   if FModel <> nil then FModel.RemoveListener(@ModelChanged);
   FModel := v;
+  FObj := -1;
   if FModel <> nil then FModel.AddListener(@ModelChanged);
   FRow := 0; FCol := 0; FAnchorR := 0; FAnchorC := 0;
   FTopRow := FrozenR; FLeftCol := FrozenC;
@@ -780,6 +833,7 @@ begin
     B.DrawLineAntialias(FTitleW, FRows[FrozenR].Pos, Width, FRows[FrozenR].Pos, Pix(Theme.Muted), 1);
   DrawHighlights(B);
   DrawFill(B);
+  DrawObjects(B);
   DrawTitles(B, sel);
   DrawBars(B);
 end;
@@ -1264,6 +1318,7 @@ var
 begin
   inherited KeyDown(Key, Shift);
   if (FModel = nil) or FEditing then Exit;
+  if (FObj >= 0) and ObjectKey(Key, Shift) then Exit;
   ext := ssShift in Shift;
   ctrl := ssCtrl in Shift;
   r := FRow; c := FCol;
@@ -1346,6 +1401,7 @@ end;
 
 procedure TFlatGrid.UTF8KeyPress(var UTF8Key: TUTF8Char);
 begin
+  SetObj(-1);
   inherited UTF8KeyPress(UTF8Key);
   if (FModel = nil) or FEditing or (UTF8Key = '') then Exit;
   if (Length(UTF8Key) = 1) and (UTF8Key[1] < #32) then Exit;
@@ -1387,6 +1443,28 @@ var
 begin
   inherited MouseDown(Button, Shift, X, Y);
   if FModel = nil then Exit;
+  BuildLayout;
+  if (X >= FTitleW) and (Y >= FTitleH) and ((FModel.ObjectCount > 0) or (FObj >= 0)) and not (FEditing and QueryPoint) then
+  begin
+    k := -1;
+    if (FObj >= 0) and (Button = mbLeft) then k := HandleAt(X, Y);
+    if k >= 0 then r := FObj else r := ObjectAt(X, Y);
+    if r >= 0 then
+    begin
+      if FEditing then CommitEdit;
+      if not Focused then SetFocus;
+      SetObj(r);
+      if Button <> mbLeft then Exit;
+      FObjFrom := ObjectRect(r);
+      FObjRect := FObjFrom;
+      FObjHandle := k;
+      FGrabX := X;
+      FGrabY := Y;
+      if k >= 0 then FDrag := 11 else FDrag := 10;
+      Exit;
+    end;
+    SetObj(-1);
+  end;
   if Button <> mbLeft then begin if not Focused then SetFocus; Exit; end;
   BuildLayout;
   if (not FEditing) and HandleRect(rc) and (X >= rc.Left - Z(2)) and (X <= rc.Right + Z(2)) and (Y >= rc.Top - Z(2)) and (Y <= rc.Bottom + Z(2)) then
@@ -1543,6 +1621,11 @@ begin
     end;
   end;
   case FDrag of
+    10, 11:
+      begin
+        if FDrag = 10 then EdgeTimer(X, Y);
+        DragObject(X, Y);
+      end;
     1:
       begin
         r := RowOf(Y);
@@ -1607,6 +1690,23 @@ begin
     begin
       near := False;
       BuildLayout;
+      if (X >= FTitleW) and (Y >= FTitleH) and (FModel.ObjectCount > 0) then
+      begin
+        k := -1;
+        if FObj >= 0 then k := HandleAt(X, Y);
+        case k of
+          0, 4: begin Cursor := crSizeNWSE; Exit; end;
+          2, 6: begin Cursor := crSizeNESW; Exit; end;
+          1, 5: begin Cursor := crSizeNS; Exit; end;
+          3, 7: begin Cursor := crSizeWE; Exit; end;
+        end;
+        if ObjectAt(X, Y) >= 0 then
+        begin
+          Cursor := crSizeAll;
+          FHintR := -1; ShowHint := False;
+          Exit;
+        end;
+      end;
       if FShowColTitles and (Y < FTitleH) and FColSizing then
         for k := 0 to High(FCols) do
           if Abs(X - (FCols[k].Pos + FCols[k].Size)) <= Z(3) then near := True;
@@ -1632,6 +1732,17 @@ begin
   FDrag := 0;
   FTimer.Enabled := False;
   if FModel = nil then Exit;
+  if (was = 10) or (was = 11) then
+  begin
+    { a click without a drag changes nothing }
+    if (Abs(X - FGrabX) > Z(3)) or (Abs(Y - FGrabY) > Z(3)) or (was = 11) then
+    begin
+      if not ((FObjRect.Left = FObjFrom.Left) and (FObjRect.Top = FObjFrom.Top) and (FObjRect.Right = FObjFrom.Right) and
+        (FObjRect.Bottom = FObjFrom.Bottom)) then PutObject(FObjRect, was = 11);
+    end;
+    DiscardBitmap;
+    Exit;
+  end;
   if was = 9 then
   begin
     if (FFillDst.Bottom > FFillSrc.Bottom) or (FFillDst.Right > FFillSrc.Right) then
@@ -1665,7 +1776,7 @@ procedure TFlatGrid.TimerTick(Sender: TObject);
 var
   r, c, n: Integer;
 begin
-  if (FModel = nil) or not (FDrag in [1, 8, 9]) then begin FTimer.Enabled := False; Exit; end;
+  if (FModel = nil) or not (FDrag in [1, 8, 9, 10]) then begin FTimer.Enabled := False; Exit; end;
   Inc(FEdgeTicks);
   if FDrag <> 1 then
   begin
@@ -1676,6 +1787,7 @@ begin
       3: SetTop(FTopRow - EdgeStep(FModel.RowCount));
       4: SetLeft(FLeftCol - EdgeStep(FModel.ColCount));
     end;
+    if FDrag = 10 then begin DiscardBitmap; Exit; end;     { a dragged object stays under the mouse }
     r := RowOf(Min(Max(FLastY, FTitleH + 1), Height - 1));
     c := ColOf(Min(Max(FLastX, FTitleW + 1), Width - 1));
     if (r >= 0) and (c >= 0) then
@@ -1693,6 +1805,246 @@ begin
   end;
   DiscardBitmap;
   if Assigned(FOnSelect) then FOnSelect(Self);
+end;
+
+{ ---- floating objects ---- }
+
+{ where column c begins on the control, also when it is scrolled out of view }
+function TFlatGrid.ColLeft(c: Integer): Integer;
+var
+  i, fc: Integer;
+begin
+  fc := FrozenC;
+  Result := FTitleW;
+  for i := 0 to Min(c, fc) - 1 do Inc(Result, ColW(i));
+  if c <= fc then exit;
+  if c >= Max(FLeftCol, fc) then
+    for i := Max(FLeftCol, fc) to c - 1 do Inc(Result, ColW(i))
+  else
+    for i := c to Max(FLeftCol, fc) - 1 do Dec(Result, ColW(i));
+end;
+
+function TFlatGrid.RowTop(r: Integer): Integer;
+var
+  i, fr: Integer;
+begin
+  fr := FrozenR;
+  Result := FTitleH;
+  for i := 0 to Min(r, fr) - 1 do Inc(Result, RowH(i));
+  if r <= fr then exit;
+  if r >= Max(FTopRow, fr) then
+    for i := Max(FTopRow, fr) to r - 1 do Inc(Result, RowH(i))
+  else
+    for i := r to Max(FTopRow, fr) - 1 do Dec(Result, RowH(i));
+end;
+
+{ the cell and offset of a place on the control }
+procedure TFlatGrid.PlaceAt(x, y: Integer; out r, c, dx, dy: Integer);
+var
+  p, fc, fr, split: Integer;
+begin
+  fc := FrozenC;
+  split := ColLeft(fc);
+  if (fc > 0) and (x < split) then begin c := 0; p := FTitleW; end
+  else begin c := Max(FLeftCol, fc); p := split; end;
+  while (x < p) and (c > fc) do begin Dec(c); Dec(p, ColW(c)); end;
+  while (c < FModel.ColCount - 1) and (x >= p + ColW(c)) do begin Inc(p, ColW(c)); Inc(c); end;
+  dx := Max(0, x - p) * 96 div Max(1, Z(96));
+  fr := FrozenR;
+  split := RowTop(fr);
+  if (fr > 0) and (y < split) then begin r := 0; p := FTitleH; end
+  else begin r := Max(FTopRow, fr); p := split; end;
+  while (y < p) and (r > fr) do begin Dec(r); Dec(p, RowH(r)); end;
+  while (r < FModel.RowCount - 1) and (y >= p + RowH(r)) do begin Inc(p, RowH(r)); Inc(r); end;
+  dy := Max(0, y - p) * 96 div Max(1, Z(96));
+end;
+
+function TFlatGrid.ObjectRect(i: Integer): TRect;
+var
+  r, c, dx, dy, w, h, x, y: Integer;
+begin
+  BuildLayout;
+  FModel.ObjectPlace(i, r, c, dx, dy, w, h);
+  x := ColLeft(c) + Z(dx);
+  y := RowTop(r) + Z(dy);
+  Result := Rect(x, y, x + Max(1, Z(w)), y + Max(1, Z(h)));
+end;
+
+{ the part of the control an object shows in: an object that starts in a frozen row or column may lie over it }
+function TFlatGrid.ObjectAt(X, Y: Integer): Integer;
+var
+  i, r, c, dx, dy, w, h: Integer;
+  rc: TRect;
+begin
+  for i := FModel.ObjectCount - 1 downto 0 do
+  begin
+    rc := ObjectRect(i);
+    FModel.ObjectPlace(i, r, c, dx, dy, w, h);
+    if (c >= FrozenC) then rc.Left := Max(rc.Left, ColLeft(FrozenC));
+    if (r >= FrozenR) then rc.Top := Max(rc.Top, RowTop(FrozenR));
+    if (X >= rc.Left) and (X < rc.Right) and (Y >= rc.Top) and (Y < rc.Bottom) then exit(i);
+  end;
+  Result := -1;
+end;
+
+{ the handle of the selected object under the mouse: 0..7 clockwise from the top left, -1 none }
+function TFlatGrid.HandleAt(X, Y: Integer): Integer;
+var
+  rc: TRect;
+  k, hx, hy: Integer;
+begin
+  Result := -1;
+  if (FObj < 0) or (FObj >= FModel.ObjectCount) then exit;
+  rc := ObjectRect(FObj);
+  for k := 0 to 7 do
+  begin
+    case k of
+      0, 6, 7: hx := rc.Left;
+      1, 5: hx := (rc.Left + rc.Right) div 2;
+    else
+      hx := rc.Right;
+    end;
+    case k of
+      0, 1, 2: hy := rc.Top;
+      3, 7: hy := (rc.Top + rc.Bottom) div 2;
+    else
+      hy := rc.Bottom;
+    end;
+    if (Abs(X - hx) <= Z(6)) and (Abs(Y - hy) <= Z(6)) then exit(k);
+  end;
+end;
+
+procedure TFlatGrid.DrawObjects(B: TBGRABitmap);
+var
+  i, r, c, dx, dy, w, h, k, hx, hy, s: Integer;
+  rc, area, keep: TRect;
+  a: TBGRAPixel;
+begin
+  if FModel.ObjectCount = 0 then exit;
+  keep := B.ClipRect;
+  for i := 0 to FModel.ObjectCount - 1 do
+  begin
+    FModel.ObjectPlace(i, r, c, dx, dy, w, h);
+    if (i = FObj) and ((FDrag = 10) or (FDrag = 11)) then rc := FObjRect else rc := ObjectRect(i);
+    area := Rect(FTitleW, FTitleH, Width, Height);
+    if c >= FrozenC then area.Left := ColLeft(FrozenC);
+    if r >= FrozenR then area.Top := RowTop(FrozenR);
+    if (rc.Right <= area.Left) or (rc.Left >= area.Right) or (rc.Bottom <= area.Top) or (rc.Top >= area.Bottom) then Continue;
+    B.ClipRect := area;
+    FModel.DrawObject(i, B, rc, Z(960) / 960);
+    if i = FObj then
+    begin
+      a := Pix(Theme.Accent);
+      B.Rectangle(rc.Left - 1, rc.Top - 1, rc.Right + 1, rc.Bottom + 1, a, dmSet);
+      s := Max(3, Z(4));
+      for k := 0 to 7 do
+      begin
+        case k of
+          0, 6, 7: hx := rc.Left;
+          1, 5: hx := (rc.Left + rc.Right) div 2;
+        else
+          hx := rc.Right;
+        end;
+        case k of
+          0, 1, 2: hy := rc.Top;
+          3, 7: hy := (rc.Top + rc.Bottom) div 2;
+        else
+          hy := rc.Bottom;
+        end;
+        B.FillRect(hx - s, hy - s, hx + s, hy + s, a, dmSet);
+      end;
+    end;
+    B.ClipRect := keep;
+  end;
+end;
+
+procedure TFlatGrid.DragObject(X, Y: Integer);
+var
+  dx, dy, minW, minH: Integer;
+begin
+  dx := X - FGrabX;
+  dy := Y - FGrabY;
+  FObjRect := FObjFrom;
+  if FDrag = 10 then
+  begin
+    FObjRect.Left := FObjFrom.Left + dx; FObjRect.Right := FObjFrom.Right + dx;
+    FObjRect.Top := FObjFrom.Top + dy; FObjRect.Bottom := FObjFrom.Bottom + dy;
+  end
+  else
+  begin
+    minW := Z(80);
+    minH := Z(60);
+    if FObjHandle in [0, 6, 7] then FObjRect.Left := Min(FObjFrom.Left + dx, FObjFrom.Right - minW);
+    if FObjHandle in [2, 3, 4] then FObjRect.Right := Max(FObjFrom.Right + dx, FObjFrom.Left + minW);
+    if FObjHandle in [0, 1, 2] then FObjRect.Top := Min(FObjFrom.Top + dy, FObjFrom.Bottom - minH);
+    if FObjHandle in [4, 5, 6] then FObjRect.Bottom := Max(FObjFrom.Bottom + dy, FObjFrom.Top + minH);
+  end;
+  DiscardBitmap;
+end;
+
+{ the selected object goes to rc }
+procedure TFlatGrid.PutObject(const rc: TRect; sized: Boolean);
+var
+  r, c, dx, dy, w, h, nw, nh, r0, c0, dx0, dy0: Integer;
+  now: TRect;
+begin
+  if (FObj < 0) or (FObj >= FModel.ObjectCount) then exit;
+  FModel.ObjectPlace(FObj, r0, c0, dx0, dy0, w, h);
+  now := ObjectRect(FObj);
+  PlaceAt(rc.Left, rc.Top, r, c, dx, dy);
+  { a corner that did not move keeps its cell and offset exactly }
+  if rc.Left = now.Left then begin c := c0; dx := dx0; end;
+  if rc.Top = now.Top then begin r := r0; dy := dy0; end;
+  nw := w; nh := h;
+  if sized then
+  begin
+    if rc.Right - rc.Left <> now.Right - now.Left then nw := (rc.Right - rc.Left) * 96 div Max(1, Z(96));
+    if rc.Bottom - rc.Top <> now.Bottom - now.Top then nh := (rc.Bottom - rc.Top) * 96 div Max(1, Z(96));
+  end;
+  FModel.SetObjectPlace(FObj, r, c, dx, dy, nw, nh);
+  Invalid;
+end;
+
+procedure TFlatGrid.SetObj(v: Integer);
+begin
+  if (FModel = nil) or (v >= FModel.ObjectCount) then v := -1;
+  if v = FObj then exit;
+  FObj := v;
+  DiscardBitmap;
+  if Assigned(FOnObjectSelect) then FOnObjectSelect(Self);
+end;
+
+{ the keys of a selected object; False: the key is for the cells (and the object is let go) }
+function TFlatGrid.ObjectKey(var Key: Word; Shift: TShiftState): Boolean;
+var
+  rc: TRect;
+  step, ddx, ddy: Integer;
+begin
+  Result := True;
+  if ssShift in Shift then step := Z(10) else step := Max(1, Z(1));
+  ddx := 0; ddy := 0;
+  case Key of
+    VK_ESCAPE: SetObj(-1);
+    VK_DELETE, VK_BACK: if Assigned(FOnObjectDelete) then FOnObjectDelete(Self, FObj);
+    VK_RETURN: if Assigned(FOnObjectDblClick) then FOnObjectDblClick(Self, FObj);
+    VK_LEFT: ddx := -step;
+    VK_RIGHT: ddx := step;
+    VK_UP: ddy := -step;
+    VK_DOWN: ddy := step;
+    VK_SHIFT, VK_CONTROL, VK_MENU: exit(False);
+  else
+    begin
+      SetObj(-1);
+      exit(False);
+    end;
+  end;
+  if (ddx <> 0) or (ddy <> 0) then
+  begin
+    rc := ObjectRect(FObj);
+    Inc(rc.Left, ddx); Inc(rc.Right, ddx); Inc(rc.Top, ddy); Inc(rc.Bottom, ddy);
+    PutObject(rc, False);
+  end;
+  Key := 0;
 end;
 
 { sets the font of B for the cell and gives its text; False when the cell is empty }
@@ -1800,6 +2152,13 @@ begin
         AutoFitRow(FRows[k].Index);
         Exit;
       end;
+  if (p.X >= FTitleW) and (p.Y >= FTitleH) and (ObjectAt(p.X, p.Y) >= 0) then
+  begin
+    FDrag := 0;
+    SetObj(ObjectAt(p.X, p.Y));
+    if Assigned(FOnObjectDblClick) then FOnObjectDblClick(Self, FObj);
+    Exit;
+  end;
   if CellAt(p.X, p.Y, r, c) then
   begin
     if Assigned(FOnCellDblClick) then FOnCellDblClick(Self, r, c);
