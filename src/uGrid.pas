@@ -12,7 +12,7 @@ unit uGrid;
 
 interface
 
-uses
+uses LazUTF8,
   Classes, SysUtils, Graphics, Controls, Forms, StdCtrls, ExtCtrls, LCLType, LMessages, Math, Types,
   BGRABitmap, BGRABitmapTypes, BGRAVirtualScreen, uTheme;
 
@@ -64,6 +64,8 @@ type
     function CellButton(r, c: Integer): Integer; virtual;
     { a note on the cell: a small red corner mark, and the text shown as a hint when the pointer rests on it ('' none) }
     function CellNote(r, c: Integer): string; virtual;
+    { a message to show beside the cell while it is the current one; False none }
+    function CellPrompt(r, c: Integer; out title, text: string): Boolean; virtual;
     function ColWidth(c: Integer): Integer; virtual;
     function RowHeight(r: Integer): Integer; virtual;
     function ColTitle(c: Integer): string; virtual;
@@ -205,6 +207,7 @@ type
     procedure DrawTitles(B: TBGRABitmap; const sel: TRect);
     procedure DrawBars(B: TBGRABitmap);
     procedure DrawHighlights(B: TBGRABitmap);
+    procedure DrawPrompt(B: TBGRABitmap);
     procedure EditorKeyDown(Sender: TObject; var Key: Word; Shift: TShiftState);
     procedure EditorExit(Sender: TObject);
     procedure TimerTick(Sender: TObject);
@@ -413,6 +416,13 @@ end;
 function TGridModel.MergeAt(r, c: Integer; out r1, c1, r2, c2: Integer): Boolean;
 begin
   r1 := r; c1 := c; r2 := r; c2 := c;
+  Result := False;
+end;
+
+function TGridModel.CellPrompt(r, c: Integer; out title, text: string): Boolean;
+begin
+  title := '';
+  text := '';
   Result := False;
 end;
 
@@ -835,6 +845,7 @@ begin
   DrawFill(B);
   DrawObjects(B);
   DrawTitles(B, sel);
+  DrawPrompt(B);
   DrawBars(B);
 end;
 
@@ -1027,6 +1038,81 @@ begin
   dx := c - FFillSrc.Right;
   if (dy <= 0) and (dx <= 0) then Exit;
   if dy >= dx then FFillDst.Bottom := r else FFillDst.Right := c;
+end;
+
+{ the current cell's message, in a box to its right; to its left or under it when there is no room }
+procedure TFlatGrid.DrawPrompt(B: TBGRABitmap);
+const
+  MaxLines = 12;
+var
+  head, body, line, w_: string;
+  lines: TStringList;
+  rc: TRect;
+  x, y, w, h, lh, i, inner: Integer;
+  heading: Boolean;
+
+  procedure Wrap(const s: string);
+  var
+    words: TStringArray;
+    k: Integer;
+    cur, one: string;
+  begin
+    words := s.Split([' ']);
+    cur := '';
+    for k := 0 to High(words) do
+    begin
+      one := words[k];
+      if (cur <> '') and (B.TextSize(cur + ' ' + one).cx > inner) then
+      begin
+        lines.Add(cur);
+        cur := '';
+      end;
+      { a word wider than the box is cut }
+      while (cur = '') and (UTF8Length(one) > 1) and (B.TextSize(one).cx > inner) do
+      begin
+        w_ := one;
+        while (UTF8Length(w_) > 1) and (B.TextSize(w_).cx > inner) do w_ := UTF8Copy(w_, 1, UTF8Length(w_) - 1);
+        lines.Add(w_);
+        one := UTF8Copy(one, UTF8Length(w_) + 1, MaxInt);
+      end;
+      if cur = '' then cur := one else cur := cur + ' ' + one;
+    end;
+    lines.Add(cur);
+  end;
+
+begin
+  if (FModel = nil) or not FModel.CellPrompt(FRow, FCol, head, body) or not CellRect(FRow, FCol, rc) then exit;
+  B.FontName := Theme.SansName;
+  B.FontHeight := S_(14);
+  B.FontStyle := [];
+  w := S_(240);
+  inner := w - S_(20);
+  lines := TStringList.Create;
+  try
+    heading := head <> '';
+    if heading then Wrap(head);
+    i := lines.Count;                    { the title's lines come first }
+    for line in body.Split([#10]) do Wrap(line);
+    while lines.Count > MaxLines do lines.Delete(lines.Count - 1);
+    lh := B.TextSize('Ag').cy + S_(2);
+    h := lines.Count * lh + S_(16);
+    x := rc.Right + S_(8);
+    y := rc.Top;
+    if x + w > Width then x := rc.Left - w - S_(8);
+    if x < FTitleW then
+    begin
+      x := Max(FTitleW, Min(rc.Left, Width - w));
+      y := rc.Bottom + S_(6);
+    end;
+    if y + h > Height then y := Max(FTitleH, Height - h);
+    B.FillRect(x, y, x + w, y + h, Pix(Theme.Panel), dmSet);
+    B.Rectangle(x, y, x + w, y + h, Pix(Theme.Muted), dmSet);
+    for h := 0 to lines.Count - 1 do
+      if heading and (h < i) then B.TextOut(x + S_(10), y + S_(8) + h * lh, lines[h], Pix(Theme.Accent))
+      else B.TextOut(x + S_(10), y + S_(8) + h * lh, lines[h], Pix(Theme.Text));
+  finally
+    lines.Free;
+  end;
 end;
 
 procedure TFlatGrid.DrawHighlights(B: TBGRABitmap);
