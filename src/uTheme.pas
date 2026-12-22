@@ -102,7 +102,10 @@ begin
 end;
 
 procedure StyleBtn(B: TBCButton; Accent: Boolean);
+var
+  c: TColor;
 begin
+  if B.Enabled then c := Theme.Text else c := Theme.Muted;
   B.Rounding.RoundX := S_(10);
   B.Rounding.RoundY := S_(10);
   B.StateNormal.Border.Style := bboNone;
@@ -114,9 +117,9 @@ begin
   if Accent then B.StateNormal.Background.Color := Theme.AccentSoft else B.StateNormal.Background.Color := Theme.Panel;
   B.StateHover.Background.Color := Theme.Hover;
   B.StateClicked.Background.Color := Theme.Line;
-  B.StateNormal.FontEx.Color := Theme.Text;
-  B.StateHover.FontEx.Color := Theme.Text;
-  B.StateClicked.FontEx.Color := Theme.Text;
+  B.StateNormal.FontEx.Color := c;
+  B.StateHover.FontEx.Color := c;
+  B.StateClicked.FontEx.Color := c;
   B.StateNormal.FontEx.Name := Theme.SansName;
   B.StateHover.FontEx.Name := Theme.SansName;
   B.StateClicked.FontEx.Name := Theme.SansName;

@@ -6,7 +6,7 @@ unit uFlat;
 interface
 
 uses
-  Classes, SysUtils, Graphics, Controls, Forms, StdCtrls, ExtCtrls, LCLType, LCLIntf, Math, Types, BGRABitmap, BGRABitmapTypes, BGRAVirtualScreen, BCButton, uTheme;
+  Classes, SysUtils, Graphics, Controls, Forms, StdCtrls, ExtCtrls, LCLType, LCLIntf, LMessages, Math, Types, BGRABitmap, BGRABitmapTypes, BGRAVirtualScreen, BCButton, uTheme;
 
 type
   TFlatCommandEvent = procedure(Cmd: Integer) of object;
@@ -156,6 +156,7 @@ type
     procedure SetText(const v: string);
     function GetText: string;
     procedure SetEditable(v: Boolean);
+    procedure EnabledChanged(var Msg: TLMessage); message CM_ENABLEDCHANGED;
     procedure LayoutEdit;
     procedure Toggle;
   protected
@@ -264,8 +265,27 @@ function FlatPopupOpen: Boolean;
 
 implementation
 
+type
+  { a button that shows when it is disabled: greying the picture does nothing to these colours }
+  TFlatBtn = class(TBCButton)
+  protected
+    procedure SetEnabled(Value: Boolean); override;
+  end;
+
 var
   OpenPops: TList;
+
+procedure TFlatBtn.SetEnabled(Value: Boolean);
+var
+  c: TColor;
+begin
+  inherited SetEnabled(Value);
+  if Value then c := Theme.Text else c := Theme.Muted;
+  StateNormal.FontEx.Color := c;
+  StateHover.FontEx.Color := c;
+  StateClicked.FontEx.Color := c;
+  Invalidate;
+end;
 
 procedure CloseFlatPopups;
 var
@@ -903,6 +923,12 @@ begin
   inherited Destroy;
 end;
 
+procedure TFlatCombo.EnabledChanged(var Msg: TLMessage);
+begin
+  inherited;
+  DiscardBitmap;
+end;
+
 procedure TFlatCombo.SetEditable(v: Boolean);
 begin
   if v = FEditable then Exit;
@@ -980,7 +1006,8 @@ begin
   B.FontHeight := S_(15);
   B.FontStyle := [];
   if not FEditable then
-    B.TextOut(S_(12), (Height - B.TextSize('Ag').cy) div 2, FText, Pix(Theme.Text));
+    if Enabled then B.TextOut(S_(12), (Height - B.TextSize('Ag').cy) div 2, FText, Pix(Theme.Text))
+    else B.TextOut(S_(12), (Height - B.TextSize('Ag').cy) div 2, FText, Pix(Theme.Muted));
   { the chevron }
   x := Width - S_(15);
   y := Height div 2;
@@ -1584,7 +1611,7 @@ end;
 
 function FlatButton(AParent: TWinControl; const Cap: string; x, y, w: Integer; Accent: Boolean; Modal: TModalResult): TBCButton;
 begin
-  Result := TBCButton.Create(AParent);
+  Result := TFlatBtn.Create(AParent);
   Result.Parent := AParent;
   Result.SetBounds(x, y, w, S_(34));
   Result.Caption := Cap;
