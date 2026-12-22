@@ -222,7 +222,7 @@ type
     { items that change while the program runs (a list of recent files): remove the entries (and separators) whose command
       is in the range, put an entry or a separator after the entry of another command; do it in OnMenuOpen }
     procedure RemoveItems(CmdFrom, CmdTo: Integer);
-    procedure InsertItemAfter(AfterCmd: Integer; const Cap: string; Cmd: Integer; Sep: Boolean = False);
+    procedure InsertItemAfter(AfterCmd: Integer; const Cap: string; Cmd: Integer; Sep: Boolean = False; VK: Word = 0; Shift: TShiftState = []);
     function FindShortcut(Key: Word; Shift: TShiftState; out Cmd: Integer): Boolean;
     procedure CloseDrop;
     procedure ApplyTheme;
@@ -1122,7 +1122,7 @@ begin
   end;
 end;
 
-procedure TFlatMenuBar.InsertItemAfter(AfterCmd: Integer; const Cap: string; Cmd: Integer; Sep: Boolean);
+procedure TFlatMenuBar.InsertItemAfter(AfterCmd: Integer; const Cap: string; Cmd: Integer; Sep: Boolean; VK: Word; Shift: TShiftState);
 var
   m, i, k: Integer;
   e: TMenuEntry;
@@ -1131,6 +1131,9 @@ begin
   e.Cap := Cap;
   e.Cmd := Cmd;
   e.Sep := Sep;
+  e.VK := VK;
+  e.Shift := Shift;
+  if VK <> 0 then e.KeyText := ShortcutText(VK, Shift);
   for m := 0 to High(FItems) do
     for i := 0 to High(FItems[m]) do
       if FItems[m][i].Cmd = AfterCmd then
