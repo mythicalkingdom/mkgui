@@ -952,7 +952,9 @@ end;
 procedure TFlatCombo.SetIndex(v: Integer);
 begin
   FIndex := v;
-  if (v >= 0) and (v < FItems.Count) then SetText(FItems[v]) else DiscardBitmap;
+  if (v >= 0) and (v < FItems.Count) then SetText(FItems[v])
+  else if (v < 0) and not FEditable then SetText('')        { nothing chosen shows nothing }
+  else DiscardBitmap;
 end;
 
 procedure TFlatCombo.SetText(const v: string);
