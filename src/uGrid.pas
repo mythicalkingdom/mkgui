@@ -40,7 +40,9 @@ type
     Borders: array[0..3] of TGridBorder;     { left, right, top, bottom }
     BarPart: Double;              { a bar behind the text, as a part 0..1 of the cell's width; -1 none }
     BarColor: Integer;
-    IconSet, Icon: Integer;       { a small sign at the left: set 0 arrows, 1 lights, 2 symbols, 3 flags; Icon 0..2, -1 none }
+    IconSet, Icon: Integer;       { a small sign at the left: the set (0 arrows, 1 lights, 2 marks in circles, 3 flags, 4 grey arrows,
+                                    5 lights with a rim, 6 signs, 7 marks, 8 and 9 four arrows, 10 red to black, 11 four bars,
+                                    12 four lights, 13 and 14 five arrows, 15 five ratings, 16 quarters); Icon from 0 the lowest, -1 none }
   end;
 
   { one filled shape of a cell's sign, in a square of side 1 }
@@ -323,7 +325,13 @@ implementation
 
 function GridIconShapes(iconSet, icon: Integer): TGridIconShapes;
 const
-  Hue: array[0..2] of Integer = ($D9433A, $E8A21A, $2F9E57);
+  Red = $D9433A;
+  Amber = $E8A21A;
+  Green = $2F9E57;
+  Grey = $777777;
+  Pale = $CCCCCC;
+  Blue = $3D5A8A;
+  Three: array[0..2] of Integer = (Red, Amber, Green);
 
   procedure Add(color: Integer; const xy: array of Double);
   var
@@ -336,46 +344,134 @@ const
     for k := 0 to High(Result[n].Pts) do Result[n].Pts[k] := PointF(xy[2 * k], xy[2 * k + 1]);
   end;
 
-  procedure Disc(color: Integer);
+  { a disc, or the part of it from the top round to the given quarter }
+  procedure Disc(color: Integer; radius: Double = 0.46; quarters: Integer = 4);
   var
-    n, k: Integer;
+    n, k, steps: Integer;
+    ang: Double;
   begin
     n := Length(Result);
     SetLength(Result, n + 1);
     Result[n].Color := color;
-    SetLength(Result[n].Pts, 16);
-    for k := 0 to 15 do Result[n].Pts[k] := PointF(0.5 + 0.46 * Cos(k * Pi / 8), 0.5 + 0.46 * Sin(k * Pi / 8));
+    steps := quarters * 4;
+    SetLength(Result[n].Pts, steps + Ord(quarters < 4) * 2);
+    for k := 0 to steps - Ord(quarters = 4) do
+    begin
+      ang := k * Pi / 8 - Pi / 2;
+      Result[n].Pts[k] := PointF(0.5 + radius * Cos(ang), 0.5 + radius * Sin(ang));
+    end;
+    if quarters < 4 then Result[n].Pts[steps + 1] := PointF(0.5, 0.5);
   end;
 
-var
-  col: Integer;
+  { an arrow pointing up, turned clockwise by so many degrees }
+  procedure Arrow(color, degrees: Integer);
+  const
+    Up: array[0..13] of Double = (0.5, 0.02, 0.92, 0.46, 0.68, 0.46, 0.68, 0.96, 0.32, 0.96, 0.32, 0.46, 0.08, 0.46);
+  var
+    n, k: Integer;
+    s, c, x, y: Double;
+  begin
+    n := Length(Result);
+    SetLength(Result, n + 1);
+    Result[n].Color := color;
+    SetLength(Result[n].Pts, 7);
+    s := Sin(degrees * Pi / 180);
+    c := Cos(degrees * Pi / 180);
+    for k := 0 to 6 do
+    begin
+      x := Up[2 * k] - 0.5;
+      y := Up[2 * k + 1] - 0.5;
+      Result[n].Pts[k] := PointF(0.5 + x * c - y * s, 0.5 + x * s + y * c);
+    end;
+  end;
+
+  { cross, exclamation, tick }
+  procedure Mark(which, color: Integer; size: Double);
+  var
+    first, k, p: Integer;
+  begin
+    first := Length(Result);
+    case which of
+      0: Add(color, [0.22, 0.08, 0.5, 0.36, 0.78, 0.08, 0.92, 0.22, 0.64, 0.5, 0.92, 0.78, 0.78, 0.92, 0.5, 0.64,
+           0.22, 0.92, 0.08, 0.78, 0.36, 0.5, 0.08, 0.22]);
+      1: begin
+           Add(color, [0.38, 0.05, 0.62, 0.05, 0.58, 0.66, 0.42, 0.66]);
+           Add(color, [0.38, 0.76, 0.62, 0.76, 0.62, 0.97, 0.38, 0.97]);
+         end;
+    else
+      Add(color, [0.05, 0.52, 0.2, 0.38, 0.4, 0.58, 0.8, 0.14, 0.95, 0.28, 0.4, 0.88]);
+    end;
+    for k := first to High(Result) do
+      for p := 0 to High(Result[k].Pts) do
+        Result[k].Pts[p] := PointF(0.5 + (Result[k].Pts[p].x - 0.5) * size, 0.5 + (Result[k].Pts[p].y - 0.5) * size);
+  end;
+
+  { four bars of growing height, the first few filled }
+  procedure Bars(filled: Integer);
+  var
+    k, color: Integer;
+    x, top: Double;
+  begin
+    for k := 0 to 3 do
+    begin
+      if k < filled then color := Blue else color := Pale;
+      x := 0.02 + k * 0.25;
+      top := 0.72 - k * 0.22;
+      Add(color, [x, top, x + 0.19, top, x + 0.19, 0.96, x, 0.96]);
+    end;
+  end;
+
+const
+  Turns3: array[0..2] of Integer = (180, 90, 0);
+  Turns4: array[0..3] of Integer = (180, 135, 45, 0);
+  Turns5: array[0..4] of Integer = (180, 135, 90, 45, 0);
+  Four: array[0..3] of Integer = (Red, Amber, Amber, Green);
+  Five: array[0..4] of Integer = (Red, Amber, Amber, Amber, Green);
+  ToBlack: array[0..3] of Integer = ($333333, $999999, $EE9C97, Red);
+  Lights4: array[0..3] of Integer = ($333333, Red, Amber, Green);
 begin
   Result := nil;
-  if (icon < 0) or (icon > 2) then exit;
-  col := Hue[icon];
+  if (icon < 0) or (icon > 4) then exit;
+  if (icon > 3) and not (iconSet in [13..16]) then exit;
+  if (icon > 2) and not (iconSet in [8..16]) then exit;
   case iconSet of
-    1: Disc(col);
-    2: case icon of
-         0: Add(col, [0.22, 0.08, 0.5, 0.36, 0.78, 0.08, 0.92, 0.22, 0.64, 0.5, 0.92, 0.78, 0.78, 0.92, 0.5, 0.64,
-              0.22, 0.92, 0.08, 0.78, 0.36, 0.5, 0.08, 0.22]);
-         1: begin
-              Add(col, [0.38, 0.05, 0.62, 0.05, 0.58, 0.66, 0.42, 0.66]);
-              Add(col, [0.38, 0.76, 0.62, 0.76, 0.62, 0.97, 0.38, 0.97]);
-            end;
-       else
-         Add(col, [0.05, 0.52, 0.2, 0.38, 0.4, 0.58, 0.8, 0.14, 0.95, 0.28, 0.4, 0.88]);
+    1: Disc(Three[icon]);
+    2: begin
+         Disc(Three[icon], 0.5);
+         Mark(icon, $FFFFFF, 0.62);
        end;
     3: begin
          Add($555555, [0.12, 0.05, 0.24, 0.05, 0.24, 0.97, 0.12, 0.97]);
-         Add(col, [0.24, 0.08, 0.94, 0.3, 0.24, 0.54]);
+         Add(Three[icon], [0.24, 0.08, 0.94, 0.3, 0.24, 0.54]);
        end;
+    4: Arrow(Grey, Turns3[icon]);
+    5: begin
+         Disc($333333, 0.5);
+         Disc(Three[icon], 0.34);
+       end;
+    6: case icon of
+         0: Add(Red, [0.5, 0.02, 0.98, 0.5, 0.5, 0.98, 0.02, 0.5]);
+         1: Add(Amber, [0.5, 0.05, 0.98, 0.92, 0.02, 0.92]);
+       else
+         Disc(Green);
+       end;
+    7: Mark(icon, Three[icon], 1);
+    8: Arrow(Four[icon], Turns4[icon]);
+    9: Arrow(Grey, Turns4[icon]);
+    10: Disc(ToBlack[icon]);
+    11: Bars(icon + 1);
+    12: Disc(Lights4[icon]);
+    13: Arrow(Five[icon], Turns5[icon]);
+    14: Arrow(Grey, Turns5[icon]);
+    15: Bars(icon);
+    16: begin
+          Disc($555555, 0.48);
+          Disc($FFFFFF, 0.38);
+          if icon = 4 then Disc($555555, 0.48)
+          else if icon > 0 then Disc($555555, 0.48, icon);
+        end;
   else
-    case icon of
-      0: Add(col, [0.3, 0.05, 0.7, 0.05, 0.7, 0.5, 0.95, 0.5, 0.5, 0.96, 0.05, 0.5, 0.3, 0.5]);
-      1: Add(col, [0.05, 0.3, 0.5, 0.3, 0.5, 0.05, 0.96, 0.5, 0.5, 0.95, 0.5, 0.7, 0.05, 0.7]);
-    else
-      Add(col, [0.5, 0.04, 0.95, 0.5, 0.7, 0.5, 0.7, 0.95, 0.3, 0.95, 0.3, 0.5, 0.05, 0.5]);
-    end;
+    Arrow(Three[icon], Turns3[icon]);
   end;
 end;
 
