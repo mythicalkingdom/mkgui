@@ -159,6 +159,7 @@ type
     FOnClear: TNotifyEvent;
     FOnEditState: TNotifyEvent;
     FScrollBars: Boolean;
+    FBarWidth: Integer;
     FZoom: Integer;
     FOnZoom: TNotifyEvent;
     FHighlights: array of TGridHighlight;
@@ -220,6 +221,8 @@ type
     function RowOf(y: Integer): Integer;
     function ColOf(x: Integer): Integer;
     function SpanOf(const a: TGridSpans; i: Integer; out p: TGridSpan): Boolean;
+    function BarSpace: Integer;                          { kept free for a bar at the right and the bottom }
+    function BarReach: Integer;                          { how far from the edge a click is on a bar }
     function BarV(out trackTop, trackBottom, thumbTop, thumbBottom: Integer): Boolean;
     function BarH(out trackLeft, trackRight, thumbLeft, thumbRight: Integer): Boolean;
     procedure Redraw(Sender: TObject; B: TBGRABitmap);
@@ -304,6 +307,8 @@ type
     property ColSizing: Boolean read FColSizing write FColSizing;
     property RowSizing: Boolean read FRowSizing write FRowSizing;
     property ScrollBars: Boolean read FScrollBars write FScrollBars;
+    { 0: thin bars that lie over the cells.  Else solid bars this wide (96 dpi pixels), the same at every zoom. }
+    property ScrollBarWidth: Integer read FBarWidth write FBarWidth;
     property OnZoom: TNotifyEvent read FOnZoom write FOnZoom;       { the zoom changed (also with Ctrl and the wheel) }
     property Zoom: Integer read FZoom write SetZoom;       { percent, 25 to 400: sizes, fonts and the titles follow }
     property FontSize: Integer read FFontSize write SetFontSize;                  { 96 dpi pixels }
@@ -1456,6 +1461,16 @@ begin
   if FShowColTitles and FShowRowTitles then B.FillRect(0, 0, FTitleW, FTitleH, Pix(Theme.Panel), dmSet);
 end;
 
+function TFlatGrid.BarSpace: Integer;
+begin
+  if FBarWidth = 0 then Result := Z(10) else Result := S_(FBarWidth);
+end;
+
+function TFlatGrid.BarReach: Integer;
+begin
+  if FBarWidth = 0 then Result := Z(12) else Result := S_(FBarWidth);
+end;
+
 function TFlatGrid.BarV(out trackTop, trackBottom, thumbTop, thumbBottom: Integer): Boolean;
 var
   first, total, vis, h, th, tl: Integer;
@@ -1468,7 +1483,7 @@ begin
   vis := Max(1, Length(FRows) - first);
   if total <= vis then Exit;
   trackTop := FTitleH;
-  trackBottom := Height - Z(10);
+  trackBottom := Height - BarSpace;
   h := trackBottom - trackTop;
   th := Max(Z(24), h * vis div total);
   tl := trackTop + (h - th) * (FTopRow - first) div Max(1, total - 1);
@@ -1489,7 +1504,7 @@ begin
   vis := Max(1, Length(FCols) - first);
   if total <= vis then Exit;
   trackLeft := FTitleW;
-  trackRight := Width - Z(10);
+  trackRight := Width - BarSpace;
   w := trackRight - trackLeft;
   tw := Max(Z(24), w * vis div total);
   tl := trackLeft + (w - tw) * (FLeftCol - first) div Max(1, total - 1);
@@ -1501,14 +1516,32 @@ end;
 procedure TFlatGrid.DrawBars(B: TBGRABitmap);
 var
   a, b2, c, d: Integer;
+  w: Integer;
   p: TBGRAPixel;
 begin
   p := Pix(Theme.Muted);
   p.alpha := 150;
+  if FBarWidth = 0 then
+  begin
+    if BarV(a, b2, c, d) then
+      B.FillRoundRectAntialias(Width - Z(8), c, Width - Z(3), d, Z(2), Z(2), p);
+    if BarH(a, b2, c, d) then
+      B.FillRoundRectAntialias(c, Height - Z(8), d, Height - Z(3), Z(2), Z(2), p);
+    Exit;
+  end;
+  w := BarSpace;
   if BarV(a, b2, c, d) then
-    B.FillRoundRectAntialias(Width - Z(8), c, Width - Z(3), d, Z(2), Z(2), p);
+  begin
+    B.FillRect(Width - w, a, Width, Height, Pix(Theme.Panel), dmSet);
+    B.FillRect(Width - w, a, Width - w + 1, Height, Pix(Theme.Line), dmSet);
+    B.FillRoundRectAntialias(Width - w + S_(3), c, Width - S_(2), d, S_(4), S_(4), p);
+  end;
   if BarH(a, b2, c, d) then
-    B.FillRoundRectAntialias(c, Height - Z(8), d, Height - Z(3), Z(2), Z(2), p);
+  begin
+    B.FillRect(0, Height - w, b2, Height, Pix(Theme.Panel), dmSet);
+    B.FillRect(0, Height - w, b2, Height - w + 1, Pix(Theme.Line), dmSet);
+    B.FillRoundRectAntialias(c, Height - w + S_(3), d, Height - S_(2), S_(4), S_(4), p);
+  end;
 end;
 
 { ---- selection and movement ---- }
@@ -1525,7 +1558,7 @@ var
   avail, h, t, k: Integer;
 begin
   { the row r is the last one that is wholly in view: the first row of the view is found going up from it }
-  avail := Height - FTitleH - Z(10);
+  avail := Height - FTitleH - BarSpace;
   for k := 0 to FrozenR - 1 do Dec(avail, RowH(k));
   h := RowH(r);
   t := r;
@@ -1537,7 +1570,7 @@ procedure TFlatGrid.FitLeft(c: Integer);
 var
   avail, w, t, k: Integer;
 begin
-  avail := Width - FTitleW - Z(10);
+  avail := Width - FTitleW - BarSpace;
   for k := 0 to FrozenC - 1 do Dec(avail, ColW(k));
   w := ColW(c);
   t := c;
@@ -1559,7 +1592,7 @@ begin
     begin
       last := -1;
       for k := 0 to High(FRows) do
-        if FRows[k].Pos + FRows[k].Size <= Height - Z(10) then last := FRows[k].Index;
+        if FRows[k].Pos + FRows[k].Size <= Height - BarSpace then last := FRows[k].Index;
       if (r > last) then FitTop(r);
     end;
   end;
@@ -1570,7 +1603,7 @@ begin
     begin
       last := -1;
       for k := 0 to High(FCols) do
-        if FCols[k].Pos + FCols[k].Size <= Width - Z(10) then last := FCols[k].Index;
+        if FCols[k].Pos + FCols[k].Size <= Width - BarSpace then last := FCols[k].Index;
       if (c > last) then FitLeft(c);
     end;
   end;
@@ -1843,7 +1876,7 @@ begin
   if FEditing then CommitEdit;
   FDrag := 0;
   { the scroll bars }
-  if BarV(a, b, t1, t2) and (X >= Width - Z(12)) and (Y >= a) and (Y <= b) then
+  if BarV(a, b, t1, t2) and (X >= Width - BarReach) and (Y >= a) and (Y <= b) then
   begin
     FDrag := 4;
     FDragStart := Y - t1;
@@ -1851,7 +1884,7 @@ begin
     MouseMove(Shift, X, Y);
     Exit;
   end;
-  if BarH(a, b, t1, t2) and (Y >= Height - Z(12)) and (X >= a) and (X <= b) then
+  if BarH(a, b, t1, t2) and (Y >= Height - BarReach) and (X >= a) and (X <= b) then
   begin
     FDrag := 5;
     FDragStart := X - t1;
@@ -2736,7 +2769,7 @@ begin
       bmp.Free;
     end;
     w := Max(w, rc.Right - rc.Left - 3);
-    w := Min(w, Width - rc.Left - Z(14));
+    w := Min(w, Width - rc.Left - BarSpace - Z(4));
     if w <> FEditor.Width then FEditor.Width := Max(Z(60), w);
   end;
   if Assigned(FOnEditChange) then FOnEditChange(Self);
