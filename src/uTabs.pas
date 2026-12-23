@@ -17,7 +17,7 @@ type
   TFlatTabs = class(TBGRAVirtualScreen)
   private
     FCaps: TStringList;
-    FMods: array of Boolean;
+    FMods, FHidden: array of Boolean;
     FIndex, FHot: Integer;
     FHotClose: Boolean;
     FOnSelect, FOnClose: TTabEvent;
@@ -33,12 +33,17 @@ type
     procedure SetIndex(v: Integer);
     function GetCount: Integer;
     procedure MoveTab(From, To_: Integer);
+    function Shown: Integer;                  { how many tabs are not hidden }
+    function AtPlace(place: Integer): Integer;  { the tab drawn at that place from the left, or -1 }
   public
     constructor Create(AOwner: TComponent); override;
     destructor Destroy; override;
     procedure Add(const Cap: string; Modified: Boolean);
     procedure Delete(Index: Integer);
     procedure SetTab(Index: Integer; const Cap: string; Modified: Boolean);
+    { a hidden tab keeps its index but is not drawn }
+    procedure SetHidden(Index: Integer; Value: Boolean);
+    function Hidden(Index: Integer): Boolean;
     property Count: Integer read GetCount;
     property Index: Integer read FIndex write SetIndex;
     property OnSelect: TTabEvent read FOnSelect write FOnSelect;
@@ -71,10 +76,45 @@ begin
   Result := FCaps.Count;
 end;
 
+function TFlatTabs.Shown: Integer;
+var
+  i: Integer;
+begin
+  Result := 0;
+  for i := 0 to FCaps.Count - 1 do
+    if not FHidden[i] then Inc(Result);
+end;
+
+function TFlatTabs.AtPlace(place: Integer): Integer;
+var
+  i: Integer;
+begin
+  for i := 0 to FCaps.Count - 1 do
+    if not FHidden[i] then
+    begin
+      if place = 0 then Exit(i);
+      Dec(place);
+    end;
+  Result := -1;
+end;
+
+procedure TFlatTabs.SetHidden(Index: Integer; Value: Boolean);
+begin
+  if (Index < 0) or (Index >= FCaps.Count) or (FHidden[Index] = Value) then Exit;
+  FHidden[Index] := Value;
+  FHot := -1;
+  DiscardBitmap;
+end;
+
+function TFlatTabs.Hidden(Index: Integer): Boolean;
+begin
+  Result := (Index >= 0) and (Index < FCaps.Count) and FHidden[Index];
+end;
+
 function TFlatTabs.TabW: Integer;
 begin
-  if FCaps.Count = 0 then Exit(S_(160));
-  Result := Max(S_(70), Min(S_(200), (Width - S_(8)) div FCaps.Count));
+  if Shown = 0 then Exit(S_(160));
+  Result := Max(S_(70), Min(S_(200), (Width - S_(8)) div Shown));
 end;
 
 function TFlatTabs.TabAt(X: Integer; out OnClose: Boolean): Integer;
@@ -85,8 +125,8 @@ begin
   OnClose := False;
   Result := -1;
   i := (X - S_(4)) div w;
-  if (X < S_(4)) or (i >= FCaps.Count) then Exit;
-  Result := i;
+  if (X < S_(4)) or (i >= Shown) then Exit;
+  Result := AtPlace(i);
   OnClose := X >= S_(4) + (i + 1) * w - S_(24);
 end;
 
@@ -95,6 +135,8 @@ begin
   FCaps.Add(Cap);
   SetLength(FMods, FCaps.Count);
   FMods[FCaps.Count - 1] := Modified;
+  SetLength(FHidden, FCaps.Count);
+  FHidden[FCaps.Count - 1] := False;
   DiscardBitmap;
 end;
 
@@ -104,8 +146,13 @@ var
 begin
   if (Index < 0) or (Index >= FCaps.Count) then Exit;
   FCaps.Delete(Index);
-  for i := Index to FCaps.Count - 1 do FMods[i] := FMods[i + 1];
+  for i := Index to FCaps.Count - 1 do
+  begin
+    FMods[i] := FMods[i + 1];
+    FHidden[i] := FHidden[i + 1];
+  end;
   SetLength(FMods, FCaps.Count);
+  SetLength(FHidden, FCaps.Count);
   if FIndex >= FCaps.Count then FIndex := FCaps.Count - 1;
   FHot := -1;
   DiscardBitmap;
@@ -129,7 +176,7 @@ end;
 
 procedure TFlatTabs.DoRedraw(Sender: TObject; B: TBGRABitmap);
 var
-  i, w, x, y, cx, cy: Integer;
+  i, place, w, x, y, cx, cy: Integer;
   txt: string;
   c: TBGRAPixel;
 begin
@@ -139,9 +186,12 @@ begin
   B.FontHeight := S_(13);
   B.FontQuality := fqFineAntialiasing;
   w := TabW;
+  place := 0;
   for i := 0 to FCaps.Count - 1 do
   begin
-    x := S_(4) + i * w;
+    if FHidden[i] then Continue;
+    x := S_(4) + place * w;
+    Inc(place);
     if i = FIndex then
     begin
       B.FillRoundRectAntialias(x, S_(4), x + w - S_(2), Height + S_(6), S_(6), S_(6), Pix(Theme.Bg));
@@ -207,8 +257,8 @@ begin
   if FDragging and (ssLeft in Shift) then
   begin
     { the tab follows the mouse past its neighbours }
-    i := Max(0, Min(FCaps.Count - 1, (X - S_(4)) div TabW));
-    if i <> FIndex then
+    i := AtPlace(Max(0, Min(Shown - 1, (X - S_(4)) div TabW)));
+    if (i >= 0) and (i <> FIndex) then
     begin
       MoveTab(FIndex, i);
       Exit;
@@ -224,8 +274,12 @@ end;
 
 procedure TFlatTabs.MoveTab(From, To_: Integer);
 var
-  m: Boolean;
+  m, h: Boolean;
 begin
+  h := FHidden[From];
+  if From < To_ then Move(FHidden[From + 1], FHidden[From], (To_ - From) * SizeOf(Boolean))
+  else Move(FHidden[To_], FHidden[To_ + 1], (From - To_) * SizeOf(Boolean));
+  FHidden[To_] := h;
   m := FMods[From];
   FCaps.Move(From, To_);
   if From < To_ then Move(FMods[From + 1], FMods[From], (To_ - From) * SizeOf(Boolean))
