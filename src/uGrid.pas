@@ -1,5 +1,6 @@
 unit uGrid;
 {$mode objfpc}{$H+}
+{$modeswitch nestedprocvars}
 { A grid of cells for any rows-and-columns data: a spreadsheet, a table of a database, a log.  The grid knows nothing about where
   the data is: it asks a TGridModel for the text, the look, the sizes and the merged cells of what it has to show, and tells it
   what the user typed.  Only the cells in view are asked for, so a model of a million rows costs nothing until it is looked at.
@@ -66,6 +67,11 @@ type
     function RowCount: Integer; virtual; abstract;
     function ColCount: Integer; virtual; abstract;
     function CellText(r, c: Integer): string; virtual; abstract;
+    { a figure (a number, a date) is never shown cut off, where part of it would read as another value }
+    function CellIsFigure(r, c: Integer): Boolean; virtual;
+    { a shorter way to write a figure that does not fit: the step'th from 1, each tried in turn; '' when there
+      are no more, and the cell is then filled with # }
+    function CellShorter(r, c, step: Integer): string; virtual;
     { the look of a cell; st arrives as the default (DefaultGridStyle) }
     procedure CellStyle(r, c: Integer; var st: TGridCellStyle); virtual;
     { before the cells are drawn: what a model works out once for all of them is worked out afresh }
@@ -254,6 +260,8 @@ type
     function CellRect(r, c: Integer; out rc: TRect): Boolean;
     procedure SelectCell(r, c: Integer; extend: Boolean = False);
     procedure AutoFitColumn(c: Integer);
+    { widens the column when the figure in the cell does not fit it; never narrows }
+    procedure WidenForFigure(r, c: Integer);
     procedure AutoFitRow(r: Integer);
     procedure SelectAll;
     procedure ShowCell(r, c: Integer);                 { scrolls it into view }
@@ -320,6 +328,12 @@ type
 function DefaultGridStyle: TGridCellStyle;
 function GridColumnLetters(c: Integer): string;
 function GridIconShapes(iconSet, icon: Integer): TGridIconShapes;
+
+type
+  TGridMeasure = function(const s: string): Double is nested;
+
+{ the text of a figure as it can be shown in the width avail, as measure gives the width of a text }
+function GridFitFigure(model: TGridModel; r, c: Integer; const txt: string; avail: Double; measure: TGridMeasure): string;
 
 implementation
 
@@ -668,6 +682,33 @@ end;
 function TGridModel.CanEdit(r, c: Integer): Boolean;
 begin
   Result := False;
+end;
+
+function TGridModel.CellIsFigure(r, c: Integer): Boolean;
+begin
+  Result := False;
+end;
+
+function TGridModel.CellShorter(r, c, step: Integer): string;
+begin
+  Result := '';
+end;
+
+function GridFitFigure(model: TGridModel; r, c: Integer; const txt: string; avail: Double; measure: TGridMeasure): string;
+var
+  step, n: Integer;
+begin
+  Result := txt;
+  step := 0;
+  while (Result <> '') and (measure(Result) > avail) do
+  begin
+    Inc(step);
+    Result := model.CellShorter(r, c, step);
+  end;
+  if Result <> '' then exit;
+  n := 1;
+  while (n < 500) and (measure(StringOfChar('#', n + 1)) <= avail) do Inc(n);
+  Result := StringOfChar('#', n);
 end;
 
 function TGridModel.EditText(r, c: Integer): string;
@@ -1027,6 +1068,7 @@ end;
 
 procedure TFlatGrid.DrawCell(B: TBGRABitmap; r, c: Integer; const rc: TRect; const sel: TRect; focus: Boolean);
 var
+  figure: Boolean;
   st: TGridCellStyle;
   txt: string;
   ts: TTextStyle;
@@ -1040,6 +1082,11 @@ var
   pts: array of TPointF;
   s, p, iconW: Integer;
   a, b2: TBGRAPixel;
+
+  function Wide(const s: string): Double;
+  begin
+    Result := B.TextSize(s).cx;
+  end;
 
   procedure Side(i: Integer);
   var
@@ -1126,8 +1173,21 @@ begin
     end;
     tr := Rect(rc.Left + Z(4) + Z(st.Indent) + iconW, rc.Top + Z(1), rc.Right - Z(4), rc.Bottom - Z(1));
     if FModel.CellButton(r, c) > 0 then tr.Right := Min(tr.Right, ButtonRect(rc).Left - Z(2));
+    figure := FModel.CellIsFigure(r, c);
+    if figure then
+    begin
+      ts.SingleLine := True;
+      ts.Wordbreak := False;
+      { the margins are given up before the figure is }
+      if B.TextSize(txt).cx > tr.Right - tr.Left then
+      begin
+        tr.Left := Max(rc.Left + Z(1), tr.Left - Z(3));
+        tr.Right := Min(rc.Right - Z(1), tr.Right + Z(3));
+        txt := GridFitFigure(FModel, r, c, txt, tr.Right - tr.Left, @Wide);
+      end;
+    end;
     { text that is wider than its cell runs over the empty cells on its right }
-    if FOverflowText and (not st.Wrap) and (ts.Alignment = taLeftJustify) and (not FModel.MergeAt(r, c, r1, c1, r2, c2)) then
+    if FOverflowText and (not figure) and (not st.Wrap) and (ts.Alignment = taLeftJustify) and (not FModel.MergeAt(r, c, r1, c1, r2, c2)) then
     begin
       tw := B.TextSize(txt).cx + Z(8);
       if tw > rc.Right - rc.Left then
@@ -2376,6 +2436,28 @@ begin
   end;
   if best = 0 then Exit;
   FModel.SetColWidth(c, Max(20, Min(700, Round(best * 100 / Max(1, Z(100))))));
+  DiscardBitmap;
+  Invalid;
+end;
+
+procedure TFlatGrid.WidenForFigure(r, c: Integer);
+var
+  w: Integer;
+  txt: string;
+  wrap: Boolean;
+  B: TBGRABitmap;
+begin
+  if (FModel = nil) or (r < 0) or (c < 0) or (r >= FModel.RowCount) or (c >= FModel.ColCount) then Exit;
+  if not FModel.CellIsFigure(r, c) then Exit;
+  B := TBGRABitmap.Create(1, 1);
+  try
+    if not FitFont(B, r, c, txt, wrap) then Exit;
+    w := B.TextSize(txt).cx + Z(12);
+  finally
+    B.Free;
+  end;
+  if w <= ColW(c) then Exit;
+  FModel.SetColWidth(c, Min(700, Round(w * 100 / Max(1, Z(100))) + 1));
   DiscardBitmap;
   Invalid;
 end;
