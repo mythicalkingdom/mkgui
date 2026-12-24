@@ -158,6 +158,8 @@ type
     FDragIndex, FDragStart, FDragOrigin: Integer;
     FEditor: TEdit;
     FEditing, FEditOnType: Boolean;
+    { Tab along a row and then Enter goes back under where the tabbing began }
+    FTabFrom, FTabRow, FTabCol: Integer;
     FEditR, FEditC: Integer;
     FTimer: TTimer;
     FOnSelect: TNotifyEvent;
@@ -302,6 +304,7 @@ type
     property OnObjectDelete: TGridObjectEvent read FOnObjectDelete write FOnObjectDelete;          { the Delete key }
     { keys, for the program and for tests }
     procedure PressKey(Key: Word; Shift: TShiftState = []);
+    procedure Advance(r, c, dr, dc: Integer);
     procedure TypeText(const s: string);
     procedure BeginEdit(const initial: string = ''; replace: Boolean = False);
     procedure CommitEdit;
@@ -1740,6 +1743,27 @@ begin
   KeyDown(Key, Shift);
 end;
 
+{ on from r, c after Tab (dc) or Enter (dr) }
+procedure TFlatGrid.Advance(r, c, dr, dc: Integer);
+var
+  from: Integer;
+  going: Boolean;
+begin
+  going := (FTabFrom > 0) and (r = FTabRow) and (c = FTabCol);    { (FTabFrom is one more than the column) }
+  from := FTabFrom;
+  FTabFrom := 0;
+  if dc <> 0 then
+  begin
+    if not going then from := c + 1;
+    SelectCell(r + dr, c + dc);
+    FTabFrom := from;
+    FTabRow := FRow;
+    FTabCol := FCol;
+  end
+  else if going and (dr > 0) then SelectCell(r + dr, from - 1)
+  else SelectCell(r + dr, c);
+end;
+
 procedure TFlatGrid.KeyDown(var Key: Word; Shift: TShiftState);
 var
   ext, ctrl: Boolean;
@@ -1808,6 +1832,13 @@ begin
         if ssShift in Shift then Dec(r) else Inc(r);
         ext := False;
       end;
+    VK_BACK:
+      begin
+        BeginEdit('', True);
+        if FEditing then FEditOnType := True;
+        Key := 0;
+        Exit;
+      end;
     VK_F2:
       begin
         BeginEdit;
@@ -1826,6 +1857,16 @@ begin
   else
     Exit;
   end;
+  if (Key = VK_TAB) or (Key = VK_RETURN) then
+  begin
+    if (r >= 0) and (c >= 0) and (r < FModel.RowCount) then
+    begin
+      Key := 0;
+      Advance(FRow, FCol, r - FRow, c - FCol);
+      Exit;
+    end;
+  end
+  else FTabFrom := 0;
   Key := 0;
   MoveActive(r, c, ext);
 end;
@@ -1872,6 +1913,7 @@ var
   r, c, k, a, b, t1, t2: Integer;
   rc: TRect;
 begin
+  FTabFrom := 0;
   inherited MouseDown(Button, Shift, X, Y);
   CloseFlatPopups;
   if FModel = nil then Exit;
@@ -2933,7 +2975,7 @@ begin
   end;
   Key := 0;
   CommitEdit;
-  SelectCell(FEditR + dr, FEditC + dc);
+  Advance(FEditR, FEditC, dr, dc);
 end;
 
 procedure TFlatGrid.EditorChanged(Sender: TObject);
