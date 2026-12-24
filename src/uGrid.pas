@@ -148,6 +148,9 @@ type
   private
     FModel: TGridModel;
     FRow, FCol, FAnchorR, FAnchorC: Integer;
+    { the areas selected before the one being worked on (Ctrl+click); FKeepAreas: the next new selection adds to them }
+    FAreas: array of TRect;
+    FKeepAreas: Boolean;
     FTopRow, FLeftCol: Integer;
     FShowColTitles, FShowRowTitles: Boolean;
     FSelectMode: TGridSelectMode;
@@ -261,6 +264,8 @@ type
     function Jump(r, c, dr, dc: Integer): TPoint;
     procedure SetFontSize(v: Integer);
     function GetSelection: TRect;
+    procedure NewSelection;
+    function InSelection(c1, r1, c2, r2: Integer): Boolean;
   protected
     procedure MouseDown(Button: TMouseButton; Shift: TShiftState; X, Y: Integer); override;
     procedure MouseMove(Shift: TShiftState; X, Y: Integer); override;
@@ -324,6 +329,11 @@ type
     property Col: Integer read FCol;
     { the selected block: Left, Top, Right, Bottom as columns and rows (inclusive) }
     property Selection: TRect read GetSelection;
+    { every selected area, the one with the cursor last.  AddArea: what is selected now stays when the next cell, row or
+      column is picked }
+    function AreaCount: Integer;
+    function AreaAt(i: Integer): TRect;
+    procedure AddArea;
     property TopRow: Integer read FTopRow write SetTop;
     property LeftCol: Integer read FLeftCol write SetLeft;
     property ShowColTitles: Boolean read FShowColTitles write SetShowColTitles;
@@ -870,6 +880,7 @@ begin
   FObj := -1;
   if FModel <> nil then FModel.AddListener(@ModelChanged);
   FRow := 0; FCol := 0; FAnchorR := 0; FAnchorC := 0;
+  SetLength(FAreas, 0); FKeepAreas := False;
   FTopRow := FrozenR; FLeftCol := FrozenC;
   Invalid;
 end;
@@ -1060,6 +1071,44 @@ begin
   Result := SpanRect(r1, c1, r2, c2, rc);
 end;
 
+function TFlatGrid.AreaCount: Integer;
+begin
+  Result := Length(FAreas) + 1;
+end;
+
+function TFlatGrid.AreaAt(i: Integer): TRect;
+begin
+  if (i >= 0) and (i < Length(FAreas)) then Result := FAreas[i] else Result := Selection;
+end;
+
+procedure TFlatGrid.AddArea;
+begin
+  if (FModel = nil) or (FSelectMode <> gsCells) then Exit;
+  SetLength(FAreas, Length(FAreas) + 1);
+  FAreas[High(FAreas)] := Selection;
+  FKeepAreas := True;
+end;
+
+{ a new selection is starting: the other areas go, unless it is being added to them }
+procedure TFlatGrid.NewSelection;
+begin
+  if FKeepAreas then FKeepAreas := False else SetLength(FAreas, 0);
+end;
+
+{ whether any part of the block is in any selected area }
+function TFlatGrid.InSelection(c1, r1, c2, r2: Integer): Boolean;
+var
+  i: Integer;
+  a: TRect;
+begin
+  Result := False;
+  for i := 0 to AreaCount - 1 do
+  begin
+    a := AreaAt(i);
+    if (c2 >= a.Left) and (c1 <= a.Right) and (r2 >= a.Top) and (r1 <= a.Bottom) then Exit(True);
+  end;
+end;
+
 function TFlatGrid.GetSelection: TRect;
 begin
   if FSelectMode = gsRows then
@@ -1177,9 +1226,13 @@ begin
   st := DefaultGridStyle;
   FModel.CellStyle(r, c, st);
   inSel := (c >= sel.Left) and (c <= sel.Right) and (r >= sel.Top) and (r <= sel.Bottom);
+  if Length(FAreas) > 0 then inSel := InSelection(c, r, c, r);
   { the merged area counts as selected when its cell is }
   if FModel.MergeAt(r, c, r1, c1, r2, c2) then
+    begin
     inSel := not ((c2 < sel.Left) or (c1 > sel.Right) or (r2 < sel.Top) or (r1 > sel.Bottom));
+    if Length(FAreas) > 0 then inSel := InSelection(c1, r1, c2, r2);
+  end;
   if st.BackColor >= 0 then B.FillRect(rc.Left, rc.Top, rc.Right, rc.Bottom, RgbPix(st.BackColor), dmSet)
   else B.FillRect(rc.Left, rc.Top, rc.Right, rc.Bottom, Pix(Theme.Bg), dmSet);
   { the grid lines }
@@ -1317,7 +1370,7 @@ var
   hs: Integer;
 begin
   Result := False;
-  if (not FFillHandle) or (FModel = nil) or FEditing or (FSelectMode <> gsCells) then Exit;
+  if (not FFillHandle) or (FModel = nil) or FEditing or (FSelectMode <> gsCells) or (Length(FAreas) > 0) then Exit;
   BuildLayout;
   sel := Selection;
   fx := False; fy := False;
@@ -1494,7 +1547,8 @@ begin
     for k := 0 to High(FCols) do
     begin
       i := FCols[k].Index;
-      hot := (i >= sel.Left) and (i <= sel.Right);
+      hot := InSelection(i, 0, i, MaxInt);
+      if Length(FAreas) = 0 then hot := (i >= sel.Left) and (i <= sel.Right);
       rc := Rect(FCols[k].Pos, 0, FCols[k].Pos + FCols[k].Size, FTitleH);
       if hot then B.FillRect(rc.Left, rc.Top, rc.Right, rc.Bottom, Pix(Theme.AccentSoft), dmSet);
       B.FillRect(rc.Right - 1, rc.Top, rc.Right, rc.Bottom, Pix(Theme.Line), dmSet);
@@ -1515,7 +1569,8 @@ begin
     for k := 0 to High(FRows) do
     begin
       i := FRows[k].Index;
-      hot := (i >= sel.Top) and (i <= sel.Bottom);
+      hot := InSelection(0, i, MaxInt, i);
+      if Length(FAreas) = 0 then hot := (i >= sel.Top) and (i <= sel.Bottom);
       rc := Rect(0, FRows[k].Pos, FTitleW, FRows[k].Pos + FRows[k].Size);
       if hot then B.FillRect(rc.Left, rc.Top, rc.Right, rc.Bottom, Pix(Theme.AccentSoft), dmSet);
       B.FillRect(rc.Left, rc.Bottom - 1, rc.Right, rc.Bottom, Pix(Theme.Line), dmSet);
@@ -1688,6 +1743,7 @@ begin
   r := Max(0, Min(r, FModel.RowCount - 1));
   c := Max(0, Min(c, FModel.ColCount - 1));
   if FEditing then CommitEdit;
+  if not extend then NewSelection;
   if not extend then Origin(r, c);
   FRow := r;
   FCol := c;
@@ -1703,6 +1759,7 @@ var
 begin
   if (FModel = nil) or (FModel.RowCount = 0) then Exit;
   if FEditing then CommitEdit;
+  NewSelection;
   t := 0;
   while (t < FModel.RowCount - 1) and (FModel.RowHeight(t) <= 0) do Inc(t);
   Origin(t, a);
@@ -1718,6 +1775,7 @@ var
 begin
   if (FModel = nil) or (FModel.ColCount = 0) then Exit;
   if FEditing then CommitEdit;
+  NewSelection;
   l := 0;
   while (l < FModel.ColCount - 1) and (FModel.ColWidth(l) <= 0) do Inc(l);
   Origin(a, l);
@@ -1730,6 +1788,8 @@ end;
 procedure TFlatGrid.SelectAll;
 begin
   if FModel = nil then Exit;
+  SetLength(FAreas, 0);
+  FKeepAreas := False;
   FAnchorR := 0; FAnchorC := 0;
   FRow := FModel.RowCount - 1; FCol := FModel.ColCount - 1;
   DiscardBitmap;
@@ -2043,8 +2103,7 @@ begin
     end
     else if (X >= FTitleW) and (Y >= FTitleH) and CellAt(X, Y, r, c) then
     begin
-      with Selection do
-        if not ((r >= Top) and (r <= Bottom) and (c >= Left) and (c <= Right)) then SelectCell(r, c);
+      if not InSelection(c, r, c, r) then SelectCell(r, c);
       k := Ord(gaCell);
     end;
     if k >= 0 then FOnContext(Self, TGridArea(k), ClientToScreen(Point(X, Y)));
@@ -2126,6 +2185,7 @@ begin
     c := ColOf(X);
     if c >= 0 then
     begin
+      if ssCtrl in Shift then AddArea;
       FDrag := 6;
       FDragIndex := c;
       { Shift: from the column the selection started at to this one }
@@ -2145,6 +2205,7 @@ begin
     r := RowOf(Y);
     if r >= 0 then
     begin
+      if ssCtrl in Shift then AddArea;
       FDrag := 7;
       FDragIndex := r;
       if FSelectMode = gsRows then
@@ -2161,6 +2222,7 @@ begin
   if CellAt(X, Y, r, c) then
   begin
     FDrag := 1;
+    if (ssCtrl in Shift) and not (ssShift in Shift) then AddArea;
     SelectCell(r, c, ssShift in Shift);
   end;
 end;
