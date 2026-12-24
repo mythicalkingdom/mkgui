@@ -90,6 +90,11 @@ type
     function RowHeight(r: Integer): Integer; virtual;
     function ColTitle(c: Integer): string; virtual;
     function RowTitle(r: Integer): string; virtual;
+    { grouped rows and columns.  Grouped: does the sheet have any (the headings then get a margin for them); GroupMark: how
+      deep line i is grouped, and in mark whether it carries the button of a group (1 open, 2 folded) }
+    function Grouped(isRow: Boolean): Boolean; virtual;
+    function GroupMark(isRow: Boolean; i: Integer; out mark: Integer): Integer; virtual;
+    procedure ToggleGroup(isRow: Boolean; i: Integer); virtual;
     function FrozenRows: Integer; virtual;
     function FrozenCols: Integer; virtual;
     { the last cell that has something in it: Ctrl+End }
@@ -160,6 +165,7 @@ type
     FEditing, FEditOnType: Boolean;
     { Tab along a row and then Enter goes back under where the tabbing began }
     FTabFrom, FTabRow, FTabCol: Integer;
+    FMarginW, FMarginH: Integer;      { of the headings, for groups }
     FEditR, FEditC: Integer;
     FTimer: TTimer;
     FOnSelect: TNotifyEvent;
@@ -305,6 +311,7 @@ type
     { keys, for the program and for tests }
     procedure PressKey(Key: Word; Shift: TShiftState = []);
     procedure Advance(r, c, dr, dc: Integer);
+    procedure DrawGroupMark(B: TBGRABitmap; isRow: Boolean; i: Integer; const rc: TRect);
     procedure TypeText(const s: string);
     procedure BeginEdit(const initial: string = ''; replace: Boolean = False);
     procedure CommitEdit;
@@ -670,6 +677,21 @@ begin
   Result := GridColumnLetters(c);
 end;
 
+function TGridModel.Grouped(isRow: Boolean): Boolean;
+begin
+  Result := False;
+end;
+
+function TGridModel.GroupMark(isRow: Boolean; i: Integer; out mark: Integer): Integer;
+begin
+  mark := 0;
+  Result := 0;
+end;
+
+procedure TGridModel.ToggleGroup(isRow: Boolean; i: Integer);
+begin
+end;
+
 function TGridModel.RowTitle(r: Integer): string;
 begin
   Result := IntToStr(r + 1);
@@ -936,6 +958,12 @@ begin
     if FModel.RowTitle(Max(0, FModel.RowCount - 1)) <> IntToStr(FModel.RowCount) then
       FTitleW := Max(FTitleW, Z(14 + FFontSize * Length(FModel.RowTitle(Max(0, FModel.RowCount - 1))) * 6 div 10));
   end;
+  FMarginW := 0;
+  FMarginH := 0;
+  if FShowRowTitles and FModel.Grouped(True) then FMarginW := Z(14);
+  if FShowColTitles and FModel.Grouped(False) then FMarginH := Z(14);
+  Inc(FTitleW, FMarginW);
+  Inc(FTitleH, FMarginH);
   fr := FrozenR;
   fc := FrozenC;
   x := FTitleW; n := 0;
@@ -1463,6 +1491,11 @@ begin
       B.FillRect(rc.Right - 1, rc.Top, rc.Right, rc.Bottom, Pix(Theme.Line), dmSet);
       s := FModel.ColTitle(i);
       if hot then bg := Pix(Theme.Accent) else bg := Pix(Theme.Muted);
+      if FMarginH > 0 then
+      begin
+        DrawGroupMark(B, False, i, Rect(rc.Left, 0, rc.Right, FMarginH));
+        rc.Top := FMarginH;
+      end;
       B.TextRect(rc, rc.Left, rc.Top, s, ts, bg);
     end;
     B.FillRect(0, FTitleH - 1, Width, FTitleH, Pix(Theme.Line), dmSet);
@@ -1479,6 +1512,11 @@ begin
       B.FillRect(rc.Left, rc.Bottom - 1, rc.Right, rc.Bottom, Pix(Theme.Line), dmSet);
       s := FModel.RowTitle(i);
       if hot then bg := Pix(Theme.Accent) else bg := Pix(Theme.Muted);
+      if FMarginW > 0 then
+      begin
+        DrawGroupMark(B, True, i, Rect(0, rc.Top, FMarginW, rc.Bottom));
+        rc.Left := FMarginW;
+      end;
       B.TextRect(rc, rc.Left, rc.Top, s, ts, bg);
     end;
     B.FillRect(FTitleW - 1, 0, FTitleW, Height, Pix(Theme.Line), dmSet);
@@ -1908,6 +1946,27 @@ end;
 
 { ---- mouse ---- }
 
+{ a line through the grouped rows (columns) and a box with - or + where a group is folded or opened }
+procedure TFlatGrid.DrawGroupMark(B: TBGRABitmap; isRow: Boolean; i: Integer; const rc: TRect);
+var
+  level, mark, cx, cy, h: Integer;
+begin
+  level := FModel.GroupMark(isRow, i, mark);
+  cx := (rc.Left + rc.Right) div 2;
+  cy := (rc.Top + rc.Bottom) div 2;
+  if mark > 0 then
+  begin
+    h := Z(5);
+    B.FillRect(cx - h, cy - h, cx + h + 1, cy + h + 1, Pix(Theme.Bg), dmSet);
+    B.Rectangle(cx - h, cy - h, cx + h + 1, cy + h + 1, Pix(Theme.Muted), dmSet);
+    B.FillRect(cx - h + 2, cy, cx + h - 1, cy + 1, Pix(Theme.Text), dmSet);
+    if mark = 2 then B.FillRect(cx, cy - h + 2, cx + 1, cy + h - 1, Pix(Theme.Text), dmSet);
+  end
+  else if level > 0 then
+    if isRow then B.FillRect(cx, rc.Top, cx + 2, rc.Bottom, Pix(Theme.Muted), dmSet)
+    else B.FillRect(rc.Left, cy, rc.Right, cy + 2, Pix(Theme.Muted), dmSet);
+end;
+
 procedure TFlatGrid.MouseDown(Button: TMouseButton; Shift: TShiftState; X, Y: Integer);
 var
   r, c, k, a, b, t1, t2: Integer;
@@ -1938,6 +1997,19 @@ begin
       Exit;
     end;
     SetObj(-1);
+  end;
+  { the button of a group, in the margin of the headings }
+  if (Button = mbLeft) and (((X < FMarginW) and (Y >= FTitleH)) or ((Y < FMarginH) and (X >= FTitleW))) then
+  begin
+    if FEditing then CommitEdit;
+    if X < FMarginW then begin r := RowOf(Y); if r >= 0 then FModel.GroupMark(True, r, k); end
+    else begin r := ColOf(X); if r >= 0 then FModel.GroupMark(False, r, k); end;
+    if (r >= 0) and (k > 0) then
+    begin
+      FModel.ToggleGroup(X < FMarginW, r);
+      Changed;
+    end;
+    Exit;
   end;
   if (Button = mbRight) and Assigned(FOnContext) then
   begin

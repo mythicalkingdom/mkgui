@@ -18,6 +18,7 @@ type
   private
     FCaps: TStringList;
     FMods, FHidden: array of Boolean;
+    FColors: array of Integer;     { $RRGGBB of a tab's stripe, -1 none }
     FIndex, FHot: Integer;
     FHotClose: Boolean;
     FOnSelect, FOnClose: TTabEvent;
@@ -50,6 +51,7 @@ type
     { a hidden tab keeps its index but is not drawn }
     procedure SetHidden(Index: Integer; Value: Boolean);
     function Hidden(Index: Integer): Boolean;
+    procedure SetColor(Index, rgb: Integer);        { a stripe under the caption; -1 none }
     property Count: Integer read GetCount;
     property Index: Integer read FIndex write SetIndex;
     property OnSelect: TTabEvent read FOnSelect write FOnSelect;
@@ -154,6 +156,21 @@ begin
   OnClose := X >= S_(4) + (i + 1) * w - S_(24);
 end;
 
+procedure TFlatTabs.SetColor(Index, rgb: Integer);
+var
+  n: Integer;
+begin
+  if (Index < 0) or (Index >= FCaps.Count) then Exit;
+  if Index > High(FColors) then
+  begin
+    n := Length(FColors);
+    SetLength(FColors, Index + 1);
+    for n := n to Index do FColors[n] := -1;
+  end;
+  FColors[Index] := rgb;
+  DiscardBitmap;
+end;
+
 procedure TFlatTabs.Add(const Cap: string; Modified: Boolean);
 begin
   FCaps.Add(Cap);
@@ -174,7 +191,9 @@ begin
   begin
     FMods[i] := FMods[i + 1];
     FHidden[i] := FHidden[i + 1];
+    if i + 1 <= High(FColors) then FColors[i] := FColors[i + 1];
   end;
+  if Length(FColors) > FCaps.Count then SetLength(FColors, FCaps.Count);
   SetLength(FMods, FCaps.Count);
   SetLength(FHidden, FCaps.Count);
   if FIndex >= FCaps.Count then FIndex := FCaps.Count - 1;
@@ -224,6 +243,9 @@ begin
     end
     else if i = FHot then
       B.FillRoundRectAntialias(x, S_(4), x + w - S_(2), Height + S_(6), S_(6), S_(6), Pix(Theme.Hover));
+    if (i <= High(FColors)) and (FColors[i] >= 0) then
+      B.FillRect(x + S_(8), Height - S_(6), x + w - S_(10), Height - S_(3),
+        BGRA((FColors[i] shr 16) and $FF, (FColors[i] shr 8) and $FF, FColors[i] and $FF), dmSet);
     txt := FCaps[i];
     { cut the caption to the room it has }
     while (Length(txt) > 1) and (B.TextSize(txt).cx > w - S_(46)) do
@@ -328,6 +350,14 @@ var
   m, h: Boolean;
 begin
   h := FHidden[From];
+  if (From <= High(FColors)) and (To_ <= High(FColors)) then
+  begin
+    m := False;
+    FHot := FColors[From];
+    if From < To_ then Move(FColors[From + 1], FColors[From], (To_ - From) * SizeOf(Integer))
+    else Move(FColors[To_], FColors[To_ + 1], (From - To_) * SizeOf(Integer));
+    FColors[To_] := FHot;
+  end;
   if From < To_ then Move(FHidden[From + 1], FHidden[From], (To_ - From) * SizeOf(Boolean))
   else Move(FHidden[To_], FHidden[To_ + 1], (From - To_) * SizeOf(Boolean));
   FHidden[To_] := h;
