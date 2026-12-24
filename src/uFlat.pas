@@ -339,6 +339,15 @@ begin
     VK_OEM_PLUS: Result := Result + '=';
     VK_OEM_MINUS: Result := Result + '-';
     VK_OEM_1: Result := Result + ';';
+    VK_OEM_7: Result := Result + '''';
+    VK_LEFT: Result := Result + 'Left';
+    VK_RIGHT: Result := Result + 'Right';
+    VK_UP: Result := Result + 'Up';
+    VK_DOWN: Result := Result + 'Down';
+    VK_PRIOR: Result := Result + 'PgUp';
+    VK_NEXT: Result := Result + 'PgDn';
+    VK_DELETE: Result := Result + 'Del';
+    VK_SPACE: Result := Result + 'Space';
     VK_OEM_3: Result := Result + '`';
     VK_F1..VK_F12: Result := Result + 'F' + IntToStr(VK - VK_F1 + 1);
   else
