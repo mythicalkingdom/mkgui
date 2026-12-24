@@ -1922,6 +1922,20 @@ begin
   if (FObj >= 0) and ObjectKey(Key, Shift) then Exit;
   ext := ssShift in Shift;
   ctrl := ssCtrl in Shift;
+  { Ctrl+Space the columns of the selection, Shift+Space its rows, both together everything }
+  if (Key = VK_SPACE) and (ctrl or ext) then
+  begin
+    with Selection do
+      if ctrl and ext then
+      begin
+        SelectCell(0, 0);
+        SelectCell(FModel.RowCount - 1, FModel.ColCount - 1, True);
+      end
+      else if ctrl then SelectCols(Left, Right)
+      else SelectRows(Top, Bottom);
+    Key := 0;
+    Exit;
+  end;
   r := FRow; c := FCol;
   { moving from a merged area goes past it }
   if FModel.MergeAt(r, c, r1, c1, r2, c2) and (not ext) then
@@ -2024,6 +2038,7 @@ begin
   if (FModel = nil) or FEditing or (UTF8Key = '') then Exit;
   if (Length(UTF8Key) = 1) and (UTF8Key[1] < #32) then Exit;
   if (Length(UTF8Key) = 1) and (UTF8Key[1] = #127) then Exit;
+  if (UTF8Key = ' ') and (GetKeyShiftState * [ssShift, ssCtrl] <> []) then Exit;    { selects: see KeyDown }
   TypeText(UTF8Key);
   UTF8Key := '';
 end;
