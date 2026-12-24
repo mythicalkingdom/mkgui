@@ -127,6 +127,12 @@ type
   { a block dragged by its edge: where its top left is to go, and whether it is to be copied (Ctrl) }
   TGridMoveEvent = procedure(Sender: TObject; const Src: TRect; toR, toC: Integer; copying: Boolean) of object;
   { a block of cells to show with a colour round it ($RRGGBB), as the references of a formula that is being typed }
+  { an arrow from the middle of a cell or block to the middle of a cell, drawn over the grid }
+  TGridArrow = record
+    R1, C1, R2, C2: Integer;     { where it starts: a box is drawn round a block }
+    Row, Col: Integer;           { where it points }
+  end;
+
   TGridHighlight = record
     R1, C1, R2, C2: Integer;
     Color: Integer;
@@ -184,6 +190,7 @@ type
     FZoom: Integer;
     FOnZoom: TNotifyEvent;
     FHighlights: array of TGridHighlight;
+    FArrows: array of TGridArrow;
     FPointing, FPointDrag: Boolean;
     FPointR, FPointC, FPointAR, FPointAC: Integer;
     FOnQueryPoint: TGridQueryPointEvent;
@@ -253,6 +260,7 @@ type
     procedure DrawTitles(B: TBGRABitmap; const sel: TRect);
     procedure DrawBars(B: TBGRABitmap);
     procedure DrawHighlights(B: TBGRABitmap);
+    procedure DrawArrows(B: TBGRABitmap);
     procedure DrawPrompt(B: TBGRABitmap);
     procedure EditorKeyDown(Sender: TObject; var Key: Word; Shift: TShiftState);
     procedure EditorExit(Sender: TObject);
@@ -307,6 +315,8 @@ type
     procedure EndPoint;
     { blocks drawn with a colour round them (the references of the formula being typed) }
     procedure SetHighlights(const h: array of TGridHighlight);
+    procedure SetArrows(const a: array of TGridArrow);
+    function ArrowCount: Integer;
     property EnterMode: Boolean read GetEnterMode;     { the editor was started by typing: arrows leave it }
     { floating objects (see TGridModel.ObjectCount): the selected one (-1 none), where one is on the control }
     property SelectedObject: Integer read FObj write SetObj;
@@ -1172,6 +1182,7 @@ begin
   if (FrozenR > 0) and (FrozenR < Length(FRows)) then
     B.DrawLineAntialias(FTitleW, FRows[FrozenR].Pos, Width, FRows[FrozenR].Pos, Pix(Theme.Muted), 1);
   DrawHighlights(B);
+  DrawArrows(B);
   DrawFill(B);
   DrawObjects(B);
   DrawTitles(B, sel);
@@ -2962,6 +2973,64 @@ begin
   DiscardBitmap;
   if Assigned(FOnPoint) then
     FOnPoint(Self, Min(FPointAR, FPointR), Min(FPointAC, FPointC), Max(FPointAR, FPointR), Max(FPointAC, FPointC), final);
+end;
+
+procedure TFlatGrid.SetArrows(const a: array of TGridArrow);
+var
+  i: Integer;
+begin
+  SetLength(FArrows, Length(a));
+  for i := 0 to High(a) do FArrows[i] := a[i];
+  DiscardBitmap;
+end;
+
+function TFlatGrid.ArrowCount: Integer;
+begin
+  Result := Length(FArrows);
+end;
+
+procedure TFlatGrid.DrawArrows(B: TBGRABitmap);
+var
+  i: Integer;
+  from_, to_, box: TRect;
+  p: TBGRAPixel;
+  x1, y1, x2, y2, dx, dy, len, head: Double;
+
+  { the middle of a cell, or where it would be when it is scrolled out of sight }
+  function Middle(r, c: Integer): TRect;
+  var
+    x, y: Integer;
+  begin
+    if SpanRect(r, c, r, c, Result) then exit;
+    x := ColLeft(c) + ColW(c) div 2;
+    y := FTitleH;
+    if (Length(FRows) > 0) and (r > FRows[High(FRows)].Index) then y := Height;
+    if SpanRect(r, FCols[0].Index, r, FCols[0].Index, box) then y := (box.Top + box.Bottom) div 2;
+    Result := Rect(x, y, x, y);
+  end;
+
+begin
+  if (Length(FArrows) = 0) or (Length(FCols) = 0) then exit;
+  p := RgbPix($1F4FD8);
+  for i := 0 to High(FArrows) do
+    with FArrows[i] do
+    begin
+      if ((R1 <> R2) or (C1 <> C2)) and SpanRect(R1, C1, R2, C2, box) then
+        B.Rectangle(box.Left, box.Top, box.Right, box.Bottom, p, dmSet);
+      from_ := Middle(R1, C1);
+      to_ := Middle(Row, Col);
+      x1 := (from_.Left + from_.Right) / 2; y1 := (from_.Top + from_.Bottom) / 2;
+      x2 := (to_.Left + to_.Right) / 2; y2 := (to_.Top + to_.Bottom) / 2;
+      dx := x2 - x1; dy := y2 - y1;
+      len := Sqrt(dx * dx + dy * dy);
+      if len < 1 then continue;
+      dx := dx / len; dy := dy / len;
+      head := Z(9);
+      B.FillEllipseAntialias(x1, y1, Z(3), Z(3), p);
+      B.DrawLineAntialias(x1, y1, x2 - dx * head, y2 - dy * head, p, Max(1, Z(1)) + 0.4);
+      B.FillPolyAntialias([PointF(x2, y2), PointF(x2 - dx * head - dy * head * 0.45, y2 - dy * head + dx * head * 0.45),
+        PointF(x2 - dx * head + dy * head * 0.45, y2 - dy * head - dx * head * 0.45)], p);
+    end;
 end;
 
 procedure TFlatGrid.SetHighlights(const h: array of TGridHighlight);
