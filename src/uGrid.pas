@@ -270,6 +270,8 @@ type
     { widens the column when the figure in the cell does not fit it; never narrows }
     procedure WidenForFigure(r, c: Integer);
     procedure AutoFitRow(r: Integer);
+    { what a double click on the fill handle does: fills down as far as the column beside goes }
+    procedure FillToNeighbour;
     procedure SelectAll;
     { whole columns or rows from a to b; the active cell is in the first row or column, as in other spreadsheets }
     procedure SelectCols(a, b: Integer);
@@ -2598,14 +2600,59 @@ begin
   Invalid;
 end;
 
+procedure TFlatGrid.FillToNeighbour;
+var
+  sel, dst: TRect;
+  c, r, side: Integer;
+
+  function FreeRow(row: Integer): Boolean;
+  var
+    k: Integer;
+  begin
+    for k := sel.Left to sel.Right do
+      if FModel.EditText(row, k) <> '' then Exit(False);
+    Result := True;
+  end;
+
+begin
+  if (FModel = nil) or not Assigned(FOnFill) then Exit;
+  sel := Selection;
+  { the column to the left when it goes on below the selection, else the one to the right }
+  side := -1;
+  for c in [0, 1] do
+  begin
+    if c = 0 then r := sel.Left - 1 else r := sel.Right + 1;
+    if (side < 0) and (r >= 0) and (r < FModel.ColCount) and (sel.Bottom + 1 < FModel.RowCount)
+       and (FModel.EditText(sel.Bottom + 1, r) <> '') then side := r;
+  end;
+  if side < 0 then Exit;
+  r := sel.Bottom;
+  { as far as the neighbour goes, and no further than the cells below the selection are free }
+  while (r + 1 < FModel.RowCount) and (FModel.EditText(r + 1, side) <> '') and FreeRow(r + 1) do Inc(r);
+  if r = sel.Bottom then Exit;
+  dst := sel;
+  dst.Bottom := r;
+  FOnFill(Self, sel, dst);
+  SelectCell(sel.Top, sel.Left);
+  SelectCell(r, sel.Right, True);
+end;
+
 procedure TFlatGrid.DblClick;
 var
   p: TPoint;
   r, c, k: Integer;
+  rc: TRect;
 begin
   inherited DblClick;
   if FModel = nil then Exit;
   p := ScreenToClient(Mouse.CursorPos);
+  { the fill handle: down as far as the column beside goes }
+  if HandleRect(rc) and (p.X >= rc.Left - Z(2)) and (p.X <= rc.Right + Z(2)) and (p.Y >= rc.Top - Z(2)) and (p.Y <= rc.Bottom + Z(2)) then
+  begin
+    FDrag := 0;
+    FillToNeighbour;
+    Exit;
+  end;
   { the border of a title: the size that fits }
   if FShowColTitles and FColSizing and (p.Y < FTitleH) and (p.X >= FTitleW) then
     for k := 0 to High(FCols) do
