@@ -44,6 +44,11 @@ type
     IconSet, Icon: Integer;       { a small sign at the left: the set (0 arrows, 1 lights, 2 marks in circles, 3 flags, 4 grey arrows,
                                     5 lights with a rim, 6 signs, 7 marks, 8 and 9 four arrows, 10 red to black, 11 four bars,
                                     12 four lights, 13 and 14 five arrows, 15 five ratings, 16 quarters); Icon from 0 the lowest, -1 none }
+    { a tiny chart behind the text: the values (NaN leaves a gap); SparkKind 0 a line, 1 columns, 2 gain or loss }
+    Spark: array of Double;
+    SparkKind: Integer;
+    SparkColor, SparkMarkColor: Integer;
+    SparkMarks: set of (gsMarkers, gsHigh, gsLow, gsFirst, gsLast, gsNegative);
   end;
 
   { one filled shape of a cell's sign, in a square of side 1 }
@@ -260,6 +265,7 @@ type
     procedure DrawTitles(B: TBGRABitmap; const sel: TRect);
     procedure DrawBars(B: TBGRABitmap);
     procedure DrawHighlights(B: TBGRABitmap);
+    procedure DrawSpark(B: TBGRABitmap; const rc: TRect; const st: TGridCellStyle);
     procedure DrawArrows(B: TBGRABitmap);
     procedure DrawPrompt(B: TBGRABitmap);
     procedure EditorKeyDown(Sender: TObject; var Key: Word; Shift: TShiftState);
@@ -567,6 +573,11 @@ begin
   Result.BarColor := -1;
   Result.IconSet := 0;
   Result.Icon := -1;
+  Result.Spark := nil;
+  Result.SparkKind := 0;
+  Result.SparkColor := -1;
+  Result.SparkMarkColor := -1;
+  Result.SparkMarks := [];
   Result.HAlign := ghAuto;
   Result.VAlign := gvMiddle;
   Result.Wrap := False;
@@ -1259,6 +1270,7 @@ begin
     B.FillRect(rc.Left + Z(2), rc.Top + Z(2), rc.Left + Z(2) + Round((rc.Right - rc.Left - Z(5)) * st.BarPart), rc.Bottom - Z(3),
       a, dmDrawWithTransparency);
   end;
+  if st.Spark <> nil then DrawSpark(B, rc, st);
   iconW := 0;
   if st.Icon >= 0 then
   begin
@@ -2987,6 +2999,105 @@ end;
 function TFlatGrid.ArrowCount: Integer;
 begin
   Result := Length(FArrows);
+end;
+
+procedure TFlatGrid.DrawSpark(B: TBGRABitmap; const rc: TRect; const st: TGridCellStyle);
+var
+  i, n, x0, y0, x1, y1, w, h: Integer;
+  lo, hi, v, slot, x, y, base, px, py: Double;
+  iHi, iLo, iFirst, iLast: Integer;
+  joined: Boolean;
+  line, mark: TBGRAPixel;
+
+  function Marked(k: Integer): Boolean;
+  begin
+    Result := ((gsHigh in st.SparkMarks) and (st.Spark[k] = hi)) or ((gsLow in st.SparkMarks) and (st.Spark[k] = lo)) or
+      ((gsFirst in st.SparkMarks) and (k = iFirst)) or ((gsLast in st.SparkMarks) and (k = iLast)) or
+      ((gsNegative in st.SparkMarks) and (st.Spark[k] < 0));
+  end;
+
+  function Gap(k: Integer): Boolean;
+  begin
+    Result := IsNan(st.Spark[k]);
+  end;
+
+begin
+  n := Length(st.Spark);
+  x0 := rc.Left + Z(3);
+  x1 := rc.Right - Z(4);
+  y0 := rc.Top + Z(3);
+  y1 := rc.Bottom - Z(4);
+  w := x1 - x0;
+  h := y1 - y0;
+  if (n = 0) or (w < 4) or (h < 4) then Exit;
+  iFirst := -1; iLast := -1; iHi := -1; iLo := -1;
+  lo := 0; hi := 0;
+  for i := 0 to n - 1 do
+  begin
+    if Gap(i) then continue;
+    v := st.Spark[i];
+    if iFirst < 0 then begin iFirst := i; lo := v; hi := v; end;
+    iLast := i;
+    if v < lo then lo := v;
+    if v > hi then hi := v;
+  end;
+  if iFirst < 0 then Exit;
+  if st.SparkColor >= 0 then line := RgbPix(st.SparkColor) else line := Pix(Theme.Accent);
+  if st.SparkMarkColor >= 0 then mark := RgbPix(st.SparkMarkColor) else mark := line;
+  slot := w / n;
+  if st.SparkKind = 0 then
+  begin
+    { a line from the lowest to the highest value }
+    joined := False;
+    px := 0; py := 0;
+    for i := 0 to n - 1 do
+    begin
+      if Gap(i) then continue;
+      if n = 1 then x := x0 + w / 2 else x := x0 + w * i / (n - 1);
+      if hi = lo then y := y0 + h / 2 else y := y1 - h * (st.Spark[i] - lo) / (hi - lo);
+      if joined then B.DrawLineAntialias(px, py, x, y, line, Max(1.0, Z(13) / 10), True);
+      px := x; py := y;
+      joined := True;
+    end;
+    for i := 0 to n - 1 do
+    begin
+      if Gap(i) then continue;
+      if not ((gsMarkers in st.SparkMarks) or Marked(i)) then continue;
+      if n = 1 then x := x0 + w / 2 else x := x0 + w * i / (n - 1);
+      if hi = lo then y := y0 + h / 2 else y := y1 - h * (st.Spark[i] - lo) / (hi - lo);
+      if Marked(i) then B.FillEllipseAntialias(x, y, Z(2), Z(2), mark)
+      else B.FillEllipseAntialias(x, y, Z(2), Z(2), line);
+    end;
+  end
+  else
+  begin
+    { columns stand on zero; gain or loss are all the same height, up or down }
+    if st.SparkKind = 2 then base := y0 + h / 2
+    else if lo >= 0 then base := y1
+    else if hi <= 0 then base := y0
+    else base := y0 + h * hi / (hi - lo);
+    for i := 0 to n - 1 do
+    begin
+      if Gap(i) or ((st.SparkKind = 2) and (st.Spark[i] = 0)) then continue;
+      v := st.Spark[i];
+      if st.SparkKind = 2 then
+      begin
+        if v > 0 then y := y0 else y := y1;
+      end
+      else if (lo >= 0) and (hi > 0) then
+      begin
+        { with nothing below zero the least still shows }
+        if lo = hi then y := y0 else y := y1 - h * (0.15 + 0.85 * (v - lo) / (hi - lo));
+      end
+      else if hi <= 0 then
+      begin
+        if lo = 0 then y := base else y := y0 + h * v / lo;
+      end
+      else y := base - h * v / (hi - lo);
+      if Marked(i) then B.FillRect(Round(x0 + slot * i), Round(Min(y, base)), Round(x0 + slot * (i + 1)) - 1, Round(Max(y, base)) + 1, mark, dmSet)
+      else B.FillRect(Round(x0 + slot * i), Round(Min(y, base)), Round(x0 + slot * (i + 1)) - 1, Round(Max(y, base)) + 1, line, dmSet);
+    end;
+  end;
 end;
 
 procedure TFlatGrid.DrawArrows(B: TBGRABitmap);
