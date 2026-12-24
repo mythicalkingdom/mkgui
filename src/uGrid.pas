@@ -48,6 +48,12 @@ type
     Spark: array of Double;
     SparkKind: Integer;
     SparkColor, SparkMarkColor: Integer;
+    { a text whose parts look different (drawn on one line); nil: all alike }
+    Parts: array of record
+      Text: string;
+      Bold, Italic, Underline, Strike: Boolean;
+      Color: Integer;             { $RRGGBB, -1 as the cell }
+    end;
     SparkMarks: set of (gsMarkers, gsHigh, gsLow, gsFirst, gsLast, gsNegative);
   end;
 
@@ -268,6 +274,7 @@ type
     procedure DrawBars(B: TBGRABitmap);
     procedure DrawHighlights(B: TBGRABitmap);
     procedure DrawSpark(B: TBGRABitmap; const rc: TRect; const st: TGridCellStyle);
+    procedure DrawParts(B: TBGRABitmap; const rc: TRect; const st: TGridCellStyle; ts: TTextStyle; const tcol: TBGRAPixel);
     procedure DrawArrows(B: TBGRABitmap);
     procedure DrawPrompt(B: TBGRABitmap);
     procedure EditorKeyDown(Sender: TObject; var Key: Word; Shift: TShiftState);
@@ -575,6 +582,7 @@ begin
   Result.BarColor := -1;
   Result.IconSet := 0;
   Result.Icon := -1;
+  Result.Parts := nil;
   Result.Spark := nil;
   Result.SparkKind := 0;
   Result.SparkColor := -1;
@@ -1353,7 +1361,8 @@ begin
       end;
     end;
     clip := tr;
-    B.TextRect(clip, clip.Left, clip.Top, txt, ts, tcol);
+    if (st.Parts <> nil) and (not st.Wrap) and (not figure) then DrawParts(B, clip, st, ts, tcol)
+    else B.TextRect(clip, clip.Left, clip.Top, txt, ts, tcol);
   end;
   for k := 0 to 3 do Side(k);
   if FModel.CellNote(r, c) <> '' then
@@ -3007,6 +3016,50 @@ end;
 function TFlatGrid.ArrowCount: Integer;
 begin
   Result := Length(FArrows);
+end;
+
+{ one piece after another, each in its own look; the whole is placed as one text would be }
+procedure TFlatGrid.DrawParts(B: TBGRABitmap; const rc: TRect; const st: TGridCellStyle; ts: TTextStyle; const tcol: TBGRAPixel);
+var
+  i, x, total: Integer;
+  w: array of Integer;
+  ink: TBGRAPixel;
+  piece: TRect;
+
+  procedure Use(k: Integer);
+  var
+    fs: TFontStyles;
+  begin
+    fs := [];
+    if st.Parts[k].Bold then Include(fs, fsBold);
+    if st.Parts[k].Italic then Include(fs, fsItalic);
+    if st.Parts[k].Underline then Include(fs, fsUnderline);
+    if st.Parts[k].Strike then Include(fs, fsStrikeOut);
+    B.FontStyle := fs;
+  end;
+
+begin
+  SetLength(w, Length(st.Parts));
+  total := 0;
+  for i := 0 to High(st.Parts) do
+  begin
+    Use(i);
+    w[i] := B.TextSize(st.Parts[i].Text).cx;
+    Inc(total, w[i]);
+  end;
+  x := rc.Left;
+  if (ts.Alignment = taCenter) and (total < rc.Right - rc.Left) then x := (rc.Left + rc.Right - total) div 2
+  else if (ts.Alignment = taRightJustify) and (total < rc.Right - rc.Left) then x := rc.Right - total;
+  ts.Alignment := taLeftJustify;
+  for i := 0 to High(st.Parts) do
+  begin
+    if x >= rc.Right then break;
+    Use(i);
+    if st.Parts[i].Color >= 0 then ink := RgbPix(st.Parts[i].Color) else ink := tcol;
+    piece := Rect(x, rc.Top, Min(rc.Right, x + w[i] + Z(2)), rc.Bottom);
+    B.TextRect(piece, piece.Left, piece.Top, st.Parts[i].Text, ts, ink);
+    Inc(x, w[i]);
+  end;
 end;
 
 procedure TFlatGrid.DrawSpark(B: TBGRABitmap; const rc: TRect; const st: TGridCellStyle);
