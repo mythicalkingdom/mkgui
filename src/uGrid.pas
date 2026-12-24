@@ -93,6 +93,7 @@ type
     { grouped rows and columns.  Grouped: does the sheet have any (the headings then get a margin for them); GroupMark: how
       deep line i is grouped, and in mark whether it carries the button of a group (1 open, 2 folded) }
     function Grouped(isRow: Boolean): Boolean; virtual;
+    function ShowLines: Boolean; virtual;     { are the lines between the cells drawn? }
     function GroupMark(isRow: Boolean; i: Integer; out mark: Integer): Integer; virtual;
     procedure ToggleGroup(isRow: Boolean; i: Integer); virtual;
     function FrozenRows: Integer; virtual;
@@ -677,6 +678,11 @@ begin
   Result := GridColumnLetters(c);
 end;
 
+function TGridModel.ShowLines: Boolean;
+begin
+  Result := True;
+end;
+
 function TGridModel.Grouped(isRow: Boolean): Boolean;
 begin
   Result := False;
@@ -1177,8 +1183,11 @@ begin
   if st.BackColor >= 0 then B.FillRect(rc.Left, rc.Top, rc.Right, rc.Bottom, RgbPix(st.BackColor), dmSet)
   else B.FillRect(rc.Left, rc.Top, rc.Right, rc.Bottom, Pix(Theme.Bg), dmSet);
   { the grid lines }
-  B.FillRect(rc.Left, rc.Bottom - 1, rc.Right, rc.Bottom, Pix(Theme.Line), dmSet);
-  B.FillRect(rc.Right - 1, rc.Top, rc.Right, rc.Bottom, Pix(Theme.Line), dmSet);
+  if FModel.ShowLines then
+  begin
+    B.FillRect(rc.Left, rc.Bottom - 1, rc.Right, rc.Bottom, Pix(Theme.Line), dmSet);
+    B.FillRect(rc.Right - 1, rc.Top, rc.Right, rc.Bottom, Pix(Theme.Line), dmSet);
+  end;
   if st.BarPart >= 0 then
   begin
     a := RgbPix(st.BarColor);
