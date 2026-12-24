@@ -22,9 +22,14 @@ type
     FHotClose: Boolean;
     FOnSelect, FOnClose: TTabEvent;
     FOnContext: TTabEvent;
+    FOnRename: TTabEvent;
+    FOnAdd: TNotifyEvent;
+    FShowAdd: Boolean;
     FOnMoved: TTabMoveEvent;
     FDragging: Boolean;
     function TabW: Integer;
+    function AddLeft: Integer;
+    procedure SetShowAdd(v: Boolean);
     function TabAt(X: Integer; out OnClose: Boolean): Integer;
     procedure DoRedraw(Sender: TObject; B: TBGRABitmap);
     procedure DoDown(Sender: TObject; Button: TMouseButton; Shift: TShiftState; X, Y: Integer);
@@ -52,6 +57,9 @@ type
     property OnMoved: TTabMoveEvent read FOnMoved write FOnMoved;     { a tab was dragged to another place }
     { a right click on a tab, after it has been selected }
     property OnContext: TTabEvent read FOnContext write FOnContext;
+    property OnRename: TTabEvent read FOnRename write FOnRename;      { a double click on a tab }
+    property ShowAdd: Boolean read FShowAdd write SetShowAdd;          { a + after the last tab }
+    property OnAdd: TNotifyEvent read FOnAdd write FOnAdd;
   end;
 
 implementation
@@ -114,10 +122,23 @@ begin
   Result := (Index >= 0) and (Index < FCaps.Count) and FHidden[Index];
 end;
 
+function TFlatTabs.AddLeft: Integer;
+begin
+  if Shown = 0 then Result := S_(4) else Result := S_(4) + Shown * TabW;
+end;
+
+procedure TFlatTabs.SetShowAdd(v: Boolean);
+begin
+  FShowAdd := v;
+  DiscardBitmap;
+end;
+
 function TFlatTabs.TabW: Integer;
 begin
   if Shown = 0 then Exit(S_(160));
-  Result := Max(S_(70), Min(S_(200), (Width - S_(8)) div Shown));
+  Result := Width - S_(8);
+  if FShowAdd then Dec(Result, S_(32));
+  Result := Max(S_(70), Min(S_(200), Result div Shown));
 end;
 
 function TFlatTabs.TabAt(X: Integer; out OnClose: Boolean): Integer;
@@ -227,6 +248,13 @@ begin
       end;
     end;
   end;
+  if FShowAdd then
+  begin
+    cx := AddLeft + S_(16);
+    cy := Height div 2;
+    B.DrawLineAntialias(cx - S_(5), cy, cx + S_(5), cy, Pix(Theme.Muted), 1.6);
+    B.DrawLineAntialias(cx, cy - S_(5), cx, cy + S_(5), Pix(Theme.Muted), 1.6);
+  end;
 end;
 
 procedure TFlatTabs.DoDown(Sender: TObject; Button: TMouseButton; Shift: TShiftState; X, Y: Integer);
@@ -234,8 +262,19 @@ var
   i: Integer;
   oc: Boolean;
 begin
+  if FShowAdd and (Button = mbLeft) and (X >= AddLeft) and (X < AddLeft + S_(32)) then
+  begin
+    if Assigned(FOnAdd) then FOnAdd(Self);
+    Exit;
+  end;
   i := TabAt(X, oc);
   if i < 0 then Exit;
+  if (Button = mbLeft) and (ssDouble in Shift) and not oc and Assigned(FOnRename) then
+  begin
+    FDragging := False;
+    FOnRename(Self, i);
+    Exit;
+  end;
   if (Button = mbMiddle) or ((Button = mbLeft) and oc) then
   begin
     if Assigned(FOnClose) then FOnClose(Self, i);
