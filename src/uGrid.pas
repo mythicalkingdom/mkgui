@@ -118,6 +118,8 @@ type
   { where a right click fell }
   TGridArea = (gaCell, gaColTitle, gaRowTitle);
   TGridContextEvent = procedure(Sender: TObject; Area: TGridArea; const AtScreen: TPoint) of object;
+  { a block dragged by its edge: where its top left is to go, and whether it is to be copied (Ctrl) }
+  TGridMoveEvent = procedure(Sender: TObject; const Src: TRect; toR, toC: Integer; copying: Boolean) of object;
   { a block of cells to show with a colour round it ($RRGGBB), as the references of a formula that is being typed }
   TGridHighlight = record
     R1, C1, R2, C2: Integer;
@@ -144,6 +146,9 @@ type
     FShowColTitles, FShowRowTitles: Boolean;
     FSelectMode: TGridSelectMode;
     FOnContext: TGridContextEvent;
+    FOnMove: TGridMoveEvent;
+    FOnPicked: TNotifyEvent;
+    FGrabRow, FGrabCol: Integer;      { which cell of the dragged block the mouse holds }
     FReadOnly, FOverflowText, FColSizing, FRowSizing: Boolean;
     FFontSize: Integer;
     FCols, FRows: TGridSpans;
@@ -228,6 +233,8 @@ type
     function BarSpace: Integer;                          { kept free for a bar at the right and the bottom }
     function BarReach: Integer;                          { how far from the edge a click is on a bar }
     function BarV(out trackTop, trackBottom, thumbTop, thumbBottom: Integer): Boolean;
+    function OnSelectionEdge(X, Y: Integer): Boolean;
+    procedure MoveTarget(r, c: Integer);
     function BarH(out trackLeft, trackRight, thumbLeft, thumbRight: Integer): Boolean;
     procedure Redraw(Sender: TObject; B: TBGRABitmap);
     procedure DrawCell(B: TBGRABitmap; r, c: Integer; const rc: TRect; const sel: TRect; focus: Boolean);
@@ -325,6 +332,10 @@ type
     property OnTitleClick: TGridTitleEvent read FOnTitleClick write FOnTitleClick;
     { a right click: the clicked cell, row or column is selected first, unless it was inside the selection }
     property OnContext: TGridContextEvent read FOnContext write FOnContext;
+    { set, the selection can be dragged by its edge; the program does the moving }
+    property OnMove: TGridMoveEvent read FOnMove write FOnMove;
+    { the mouse was let go after selecting cells, rows or columns }
+    property OnPicked: TNotifyEvent read FOnPicked write FOnPicked;
     property OnCellDblClick: TGridCellEvent read FOnCellDblClick write FOnCellDblClick;
     property OnCellButton: TGridCellEvent read FOnCellButton write FOnCellButton;      { the button of a cell (see TGridModel.CellButton) was clicked }
     property OnEdited: TGridCellEvent read FOnEdited write FOnEdited;
@@ -1286,7 +1297,7 @@ var
   rc: TRect;
   p: TBGRAPixel;
 begin
-  if FDrag = 9 then
+  if (FDrag = 9) or (FDrag = 12) then
   begin
     if SpanRect(FFillDst.Top, FFillDst.Left, FFillDst.Bottom, FFillDst.Right, rc) then
     begin
@@ -1925,6 +1936,15 @@ begin
     FFillDst := FFillSrc;
     Exit;
   end;
+  if Assigned(FOnMove) and (not FEditing) and OnSelectionEdge(X, Y) and CellAt(X, Y, r, c) then
+  begin
+    FFillSrc := Selection;
+    FFillDst := FFillSrc;
+    FGrabRow := Max(0, Min(r - FFillSrc.Top, FFillSrc.Bottom - FFillSrc.Top));
+    FGrabCol := Max(0, Min(c - FFillSrc.Left, FFillSrc.Right - FFillSrc.Left));
+    FDrag := 12;
+    Exit;
+  end;
   { the button of a cell }
   if (X >= FTitleW) and (Y >= FTitleH) and CellAt(X, Y, r, c) and (FModel.CellButton(r, c) > 0) and CellRect(r, c, rc) then
   begin
@@ -2096,6 +2116,13 @@ begin
         c := ColOf(X);
         if (r >= 0) and (c >= 0) then begin FillTarget(r, c); DiscardBitmap; end;
       end;
+    12:
+      begin
+        EdgeTimer(X, Y);
+        r := RowOf(Y);
+        c := ColOf(X);
+        if (r >= 0) and (c >= 0) then MoveTarget(r, c);
+      end;
     8:
       begin
         EdgeTimer(X, Y);
@@ -2162,6 +2189,7 @@ begin
         for k := 0 to High(FCols) do
           if Abs(X - (FCols[k].Pos + FCols[k].Size)) <= Z(3) then near := True;
       if HandleRect(hr) and (X >= hr.Left - Z(2)) and (X <= hr.Right + Z(2)) and (Y >= hr.Top - Z(2)) and (Y <= hr.Bottom + Z(2)) then Cursor := crCross
+      else if Assigned(FOnMove) and (not FEditing) and OnSelectionEdge(X, Y) then Cursor := crSizeAll
       else if near then Cursor := crSizeWE
       else
       begin
@@ -2205,6 +2233,14 @@ begin
     DiscardBitmap;
     Exit;
   end;
+  if was = 12 then
+  begin
+    if (FFillDst.Top <> FFillSrc.Top) or (FFillDst.Left <> FFillSrc.Left) then
+      if Assigned(FOnMove) then FOnMove(Self, FFillSrc, FFillDst.Top, FFillDst.Left, ssCtrl in Shift);
+    DiscardBitmap;
+    Exit;
+  end;
+  if (was in [1, 6, 7]) and (Button = mbLeft) and Assigned(FOnPicked) then FOnPicked(Self);
   if was = 8 then
   begin
     FPointDrag := False;
@@ -2243,7 +2279,7 @@ begin
     c := ColOf(Min(Max(FLastX, FTitleW + 1), Width - 1));
     if (r >= 0) and (c >= 0) then
     begin
-      if FDrag = 9 then FillTarget(r, c) else if (r <> FPointR) or (c <> FPointC) then PointTo(r, c, True);
+      if FDrag = 9 then FillTarget(r, c) else if FDrag = 12 then MoveTarget(r, c) else if (r <> FPointR) or (c <> FPointC) then PointTo(r, c, True);
     end;
     DiscardBitmap;
     Exit;
@@ -2635,6 +2671,38 @@ begin
   FOnFill(Self, sel, dst);
   SelectCell(sel.Top, sel.Left);
   SelectCell(r, sel.Right, True);
+end;
+
+{ on the border of the selected block, a few pixels either side (the fill handle keeps its corner) }
+function TFlatGrid.OnSelectionEdge(X, Y: Integer): Boolean;
+var
+  a, b: TRect;
+  sel: TRect;
+  l, t, r, btm, d: Integer;
+begin
+  Result := False;
+  if (FModel = nil) or (FSelectMode <> gsCells) or (X < FTitleW) or (Y < FTitleH) then Exit;
+  sel := Selection;
+  { whole rows and columns are not dragged }
+  if (sel.Bottom >= FModel.RowCount - 1) or (sel.Right >= FModel.ColCount - 1) then Exit;
+  BuildLayout;
+  if not (CellRect(sel.Top, sel.Left, a) and CellRect(sel.Bottom, sel.Right, b)) then Exit;
+  l := a.Left; t := a.Top; r := b.Right; btm := b.Bottom;
+  d := Z(3);
+  Result := (X >= l - d) and (X <= r + d) and (Y >= t - d) and (Y <= btm + d) and
+    ((Abs(X - l) <= d) or (Abs(X - r) <= d) or (Abs(Y - t) <= d) or (Abs(Y - btm) <= d));
+end;
+
+procedure TFlatGrid.MoveTarget(r, c: Integer);
+var
+  h, w: Integer;
+begin
+  h := FFillSrc.Bottom - FFillSrc.Top;
+  w := FFillSrc.Right - FFillSrc.Left;
+  r := Max(0, Min(r - FGrabRow, FModel.RowCount - 1 - h));
+  c := Max(0, Min(c - FGrabCol, FModel.ColCount - 1 - w));
+  FFillDst := Rect(c, r, c + w, r + h);
+  DiscardBitmap;
 end;
 
 procedure TFlatGrid.DblClick;
