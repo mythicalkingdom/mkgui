@@ -191,6 +191,7 @@ type
     FRects: array of TRect;
     FOpen, FHover: Integer;
     FDrop: TFlatPopup;
+    FDropRects: array of TRect;      { where each item of the open menu is drawn }
     FDropHover: Integer;
     FDropEntered: Boolean;
     FOnCommand: TFlatCommandEvent;
@@ -1334,7 +1335,7 @@ end;
 
 procedure TFlatMenuBar.OpenMenu(Idx: Integer);
 var
-  i, h, w, k: Integer;
+  i, h, w, k, y, brk, best: Integer;
   mz: TBGRABitmap;
   f: TCustomForm;
   p: TPoint;
@@ -1370,6 +1371,28 @@ begin
   FDropEntered := False;
   FDrop.Parent := f;
   p := f.ScreenToClient(ClientToScreen(Point(FRects[Idx].Left, Height)));
+  { a menu longer than the window is high goes into two columns, broken at the separator nearest the middle }
+  brk := Length(FItems[Idx]);
+  if p.Y + h > f.ClientHeight then
+  begin
+    y := 0; best := MaxInt;
+    for i := 0 to High(FItems[Idx]) do
+    begin
+      if FItems[Idx][i].Sep and (Abs(2 * y - (h - S_(10))) < best) then begin best := Abs(2 * y - (h - S_(10))); brk := i; end;
+      Inc(y, DropItemH(FItems[Idx][i]));
+    end;
+  end;
+  SetLength(FDropRects, Length(FItems[Idx]));
+  y := S_(5); k := 0; h := 0;
+  for i := 0 to High(FItems[Idx]) do
+  begin
+    if i = brk then begin y := S_(5); k := w; FDropRects[i] := Rect(0, 0, 0, 0); Continue; end;
+    FDropRects[i] := Rect(k, y, k + w, y + DropItemH(FItems[Idx][i]));
+    Inc(y, DropItemH(FItems[Idx][i]));
+    if y + S_(5) > h then h := y + S_(5);
+  end;
+  if brk < Length(FItems[Idx]) then w := w * 2;
+  if p.X + w > f.ClientWidth then p.X := Max(0, f.ClientWidth - w);
   FDrop.SetBounds(p.X, p.Y, w, h);
   FDrop.Visible := True;
   FDrop.BringToFront;
@@ -1456,7 +1479,7 @@ end;
 
 procedure TFlatMenuBar.DropRedraw(Sender: TObject; B: TBGRABitmap);
 var
-  i, y, ih: Integer;
+  i, y, ih, x0, x1: Integer;
   e: TMenuEntry;
 begin
   if FOpen < 0 then Exit;
@@ -1464,52 +1487,48 @@ begin
   B.FillRect(1, 1, FDrop.Width - 1, FDrop.Height - 1, Pix(Theme.Bg), dmSet);
   B.FontQuality := fqFineAntialiasing;
   B.FontName := Theme.SansName;
-  y := S_(5);
   for i := 0 to High(FItems[FOpen]) do
   begin
     e := FItems[FOpen][i];
+    if FDropRects[i].Right = 0 then Continue;       { the separator where the columns break }
+    x0 := FDropRects[i].Left; x1 := FDropRects[i].Right;
+    y := FDropRects[i].Top;
     ih := DropItemH(e);
     if e.Sep then
     begin
-      B.FillRect(S_(12), y + S_(6), FDrop.Width - S_(12), y + S_(7), Pix(Theme.Line), dmSet);
-      Inc(y, ih);
+      B.FillRect(x0 + S_(12), y + S_(6), x1 - S_(12), y + S_(7), Pix(Theme.Line), dmSet);
       Continue;
     end;
-    if i = FDropHover then B.FillRoundRectAntialias(S_(6), y, FDrop.Width - S_(6), y + ih, S_(8), S_(8), Pix(Theme.AccentSoft));
+    if i = FDropHover then B.FillRoundRectAntialias(x0 + S_(6), y, x1 - S_(6), y + ih, S_(8), S_(8), Pix(Theme.AccentSoft));
     B.FontHeight := S_(15);
     if e.Check then
     begin
       { a small box, filled with a tick when on }
-      B.Rectangle(S_(16), y + (ih - S_(14)) div 2, S_(30), y + (ih + S_(14)) div 2, Pix(Theme.Muted), dmSet);
+      B.Rectangle(x0 + S_(16), y + (ih - S_(14)) div 2, x0 + S_(30), y + (ih + S_(14)) div 2, Pix(Theme.Muted), dmSet);
       if e.Checked then
-        B.FillRect(S_(19), y + (ih - S_(14)) div 2 + S_(3), S_(27), y + (ih + S_(14)) div 2 - S_(3), Pix(Theme.Accent), dmSet);
+        B.FillRect(x0 + S_(19), y + (ih - S_(14)) div 2 + S_(3), x0 + S_(27), y + (ih + S_(14)) div 2 - S_(3), Pix(Theme.Accent), dmSet);
       B.FontHeight := S_(15);
-      B.TextOut(S_(42), y + (ih - B.TextSize('Ag').cy) div 2, e.Cap, Pix(Theme.Text));
+      B.TextOut(x0 + S_(42), y + (ih - B.TextSize('Ag').cy) div 2, e.Cap, Pix(Theme.Text));
     end
-    else B.TextOut(S_(18), y + (ih - B.TextSize('Ag').cy) div 2, e.Cap, Pix(Theme.Text));
+    else B.TextOut(x0 + S_(18), y + (ih - B.TextSize('Ag').cy) div 2, e.Cap, Pix(Theme.Text));
     if e.KeyText <> '' then
     begin
       B.FontHeight := S_(13);
-      B.TextOut(FDrop.Width - S_(18), y + (ih - B.TextSize('Ag').cy) div 2, e.KeyText, Pix(Theme.Muted), taRightJustify);
+      B.TextOut(x1 - S_(18), y + (ih - B.TextSize('Ag').cy) div 2, e.KeyText, Pix(Theme.Muted), taRightJustify);
     end;
-    Inc(y, ih);
   end;
 end;
 
 procedure TFlatMenuBar.DropMove(Sender: TObject; Shift: TShiftState; X, Y: Integer);
 var
-  i, yy, hov: Integer;
+  i, hov: Integer;
 begin
   if FOpen < 0 then Exit;
   FDropEntered := True;
   FDrop.FEntered := True;
   hov := -1;
-  yy := S_(5);
   for i := 0 to High(FItems[FOpen]) do
-  begin
-    if (not FItems[FOpen][i].Sep) and (Y >= yy) and (Y < yy + DropItemH(FItems[FOpen][i])) then hov := i;
-    Inc(yy, DropItemH(FItems[FOpen][i]));
-  end;
+    if (not FItems[FOpen][i].Sep) and PtInRect(FDropRects[i], Point(X, Y)) then hov := i;
   if hov <> FDropHover then begin FDropHover := hov; FDrop.DiscardBitmap; end;
 end;
 
