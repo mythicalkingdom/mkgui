@@ -114,6 +114,8 @@ type
     procedure SetObjectPlace(i, r, c, dx, dy, w, h: Integer); virtual;
     { draws object i into rc of B (B clips to the cells); scale is screen pixels for one pixel at 96 dpi and 100 % }
     procedure DrawObject(i: Integer; B: TBGRABitmap; const rc: TRect; scale: Double); virtual;
+    { a left click on object i: True when the object did something of its own (a button), so that it is not selected }
+    function ObjectClick(i: Integer): Boolean; virtual;
 
     { editing: CanEdit says yes or no for a cell; EditText is what the editor starts with (the formula, not its value);
       SetCellText gets what the user typed and returns False to refuse it }
@@ -742,6 +744,11 @@ end;
 function TGridModel.FrozenCols: Integer;
 begin
   Result := 0;
+end;
+
+function TGridModel.ObjectClick(i: Integer): Boolean;
+begin
+  Result := False;
 end;
 
 function TGridModel.ObjectCount: Integer;
@@ -2078,6 +2085,7 @@ begin
     begin
       if FEditing then CommitEdit;
       if not Focused then SetFocus;
+      if (Button = mbLeft) and (k < 0) and (FObj <> r) and FModel.ObjectClick(r) then Exit;
       SetObj(r);
       if Button <> mbLeft then Exit;
       FObjFrom := ObjectRect(r);
