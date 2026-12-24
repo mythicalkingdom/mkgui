@@ -122,6 +122,9 @@ type
     procedure DrawObject(i: Integer; B: TBGRABitmap; const rc: TRect; scale: Double); virtual;
     { a left click on object i: True when the object did something of its own (a button), so that it is not selected }
     function ObjectClick(i: Integer): Boolean; virtual;
+  public
+    { where in the object the click fell, and its size on the screen, set before ObjectClick }
+    ClickX, ClickY, ClickW, ClickH: Integer;
 
     { editing: CanEdit says yes or no for a cell; EditText is what the editor starts with (the formula, not its value);
       SetCellText gets what the user typed and returns False to refuse it }
@@ -2109,7 +2112,15 @@ begin
     begin
       if FEditing then CommitEdit;
       if not Focused then SetFocus;
-      if (Button = mbLeft) and (k < 0) and (FObj <> r) and FModel.ObjectClick(r) then Exit;
+      if (Button = mbLeft) and (k < 0) and (FObj <> r) then
+      begin
+        with ObjectRect(r) do
+        begin
+          FModel.ClickX := X - Left; FModel.ClickY := Y - Top;
+          FModel.ClickW := Right - Left; FModel.ClickH := Bottom - Top;
+        end;
+        if FModel.ObjectClick(r) then Exit;
+      end;
       SetObj(r);
       if Button <> mbLeft then Exit;
       FObjFrom := ObjectRect(r);
