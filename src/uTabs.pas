@@ -21,6 +21,7 @@ type
     FIndex, FHot: Integer;
     FHotClose: Boolean;
     FOnSelect, FOnClose: TTabEvent;
+    FOnContext: TTabEvent;
     FOnMoved: TTabMoveEvent;
     FDragging: Boolean;
     function TabW: Integer;
@@ -49,6 +50,8 @@ type
     property OnSelect: TTabEvent read FOnSelect write FOnSelect;
     property OnClose: TTabEvent read FOnClose write FOnClose;
     property OnMoved: TTabMoveEvent read FOnMoved write FOnMoved;     { a tab was dragged to another place }
+    { a right click on a tab, after it has been selected }
+    property OnContext: TTabEvent read FOnContext write FOnContext;
   end;
 
 implementation
@@ -245,6 +248,15 @@ begin
       if Assigned(FOnSelect) then FOnSelect(Self, i);
     end;
     FDragging := True;
+  end
+  else if Button = mbRight then
+  begin
+    if i <> FIndex then
+    begin
+      SetIndex(i);
+      if Assigned(FOnSelect) then FOnSelect(Self, i);
+    end;
+    if Assigned(FOnContext) then FOnContext(Self, i);
   end;
 end;
 

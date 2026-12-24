@@ -235,6 +235,30 @@ type
     property OnSave: TNotifyEvent read FOnSave write FOnSave;
   end;
 
+  { ---- a menu at the pointer, for a right click ---- }
+  TFlatContextMenu = class(TFlatPopup)
+  private
+    FItems: array of TMenuEntry;
+    FOnCommand: TFlatCommandEvent;
+    function ItemH(i: Integer): Integer;
+    function ItemAt(y: Integer): Integer;
+    procedure DoRedraw(Sender: TObject; B: TBGRABitmap);
+    procedure DoMove(Sender: TObject; Shift: TShiftState; X, Y: Integer);
+    procedure DoUp(Sender: TObject; Button: TMouseButton; Shift: TShiftState; X, Y: Integer);
+  public
+    constructor Create(AOwner: TComponent); override;
+    procedure Clear;
+    procedure AddItem(const Cap: string; Cmd: Integer; const KeyText: string = '');
+    procedure AddSep;
+    { at a place on the screen, kept inside the form }
+    procedure Popup(AForm: TCustomForm; const AtScreen: TPoint);
+    { while it is shown: the arrows move, Enter runs the item }
+    function HandleKey(Key: Word): Boolean;
+    function Count: Integer;
+    function Caption(i: Integer): string;
+    property OnCommand: TFlatCommandEvent read FOnCommand write FOnCommand;
+  end;
+
   { ---- status strip ---- }
   TFlatStatus = class(TBGRAVirtualScreen)
   private
@@ -1498,6 +1522,189 @@ begin
   cmd := FItems[FOpen][FDropHover].Cmd;
   CloseDrop;
   if Assigned(FOnCommand) then FOnCommand(cmd);
+end;
+
+{ ===================================================================== TFlatContextMenu }
+
+constructor TFlatContextMenu.Create(AOwner: TComponent);
+begin
+  inherited Create(AOwner);
+  OnRedraw := @DoRedraw;
+  OnMouseMove := @DoMove;
+  OnMouseUp := @DoUp;
+end;
+
+procedure TFlatContextMenu.Clear;
+begin
+  FItems := nil;
+end;
+
+procedure TFlatContextMenu.AddItem(const Cap: string; Cmd: Integer; const KeyText: string);
+begin
+  SetLength(FItems, Length(FItems) + 1);
+  FItems[High(FItems)] := Default(TMenuEntry);
+  FItems[High(FItems)].Cap := Cap;
+  FItems[High(FItems)].Cmd := Cmd;
+  FItems[High(FItems)].KeyText := KeyText;
+end;
+
+procedure TFlatContextMenu.AddSep;
+begin
+  if (Length(FItems) = 0) or FItems[High(FItems)].Sep then Exit;
+  SetLength(FItems, Length(FItems) + 1);
+  FItems[High(FItems)] := Default(TMenuEntry);
+  FItems[High(FItems)].Sep := True;
+end;
+
+function TFlatContextMenu.Count: Integer;
+begin
+  Result := Length(FItems);
+end;
+
+function TFlatContextMenu.Caption(i: Integer): string;
+begin
+  Result := FItems[i].Cap;
+end;
+
+function TFlatContextMenu.ItemH(i: Integer): Integer;
+begin
+  if FItems[i].Sep then Result := S_(9) else Result := S_(26);
+end;
+
+function TFlatContextMenu.ItemAt(y: Integer): Integer;
+var
+  i, t: Integer;
+begin
+  Result := -1;
+  t := S_(5);
+  for i := 0 to High(FItems) do
+  begin
+    if (not FItems[i].Sep) and (y >= t) and (y < t + ItemH(i)) then Result := i;
+    Inc(t, ItemH(i));
+  end;
+end;
+
+procedure TFlatContextMenu.Popup(AForm: TCustomForm; const AtScreen: TPoint);
+var
+  p, lim: TPoint;
+  i, w, h, k: Integer;
+  mz: TBGRABitmap;
+begin
+  CloseFlatPopups;
+  w := S_(200);
+  h := S_(10);
+  mz := TBGRABitmap.Create(1, 1);
+  try
+    mz.FontName := Theme.SansName;
+    for i := 0 to High(FItems) do
+    begin
+      Inc(h, ItemH(i));
+      mz.FontHeight := S_(15);
+      k := mz.TextSize(FItems[i].Cap).cx + S_(66);
+      if FItems[i].KeyText <> '' then
+      begin
+        mz.FontHeight := S_(13);
+        Inc(k, mz.TextSize(FItems[i].KeyText).cx);
+      end;
+      if k > w then w := k;
+    end;
+  finally
+    mz.Free;
+  end;
+  Parent := AForm;
+  p := AForm.ScreenToClient(AtScreen);
+  { inside the form, and on the screen when the form hangs over its edge }
+  lim := AForm.ScreenToClient(Point(Screen.Width, Screen.Height));
+  lim.X := Min(lim.X, AForm.ClientWidth);
+  lim.Y := Min(lim.Y, AForm.ClientHeight);
+  if p.X + w > lim.X then p.X := Max(0, p.X - w);
+  if p.Y + h > lim.Y then p.Y := Max(0, lim.Y - h);
+  SetBounds(p.X, p.Y, w, h);
+  FHover := -1;
+  FEntered := False;
+  Visible := True;
+  BringToFront;
+  DiscardBitmap;
+  if OpenPops.IndexOf(Self) < 0 then OpenPops.Add(Self);
+end;
+
+procedure TFlatContextMenu.DoRedraw(Sender: TObject; B: TBGRABitmap);
+var
+  i, y, ih: Integer;
+begin
+  B.Fill(Pix(Theme.Line));
+  B.FillRect(1, 1, Width - 1, Height - 1, Pix(Theme.Bg), dmSet);
+  B.FontQuality := fqFineAntialiasing;
+  B.FontName := Theme.SansName;
+  y := S_(5);
+  for i := 0 to High(FItems) do
+  begin
+    ih := ItemH(i);
+    if FItems[i].Sep then
+      B.FillRect(S_(12), y + S_(4), Width - S_(12), y + S_(5), Pix(Theme.Line), dmSet)
+    else
+    begin
+      if i = FHover then B.FillRoundRectAntialias(S_(6), y, Width - S_(6), y + ih, S_(8), S_(8), Pix(Theme.AccentSoft));
+      B.FontHeight := S_(15);
+      B.TextOut(S_(18), y + (ih - B.TextSize('Ag').cy) div 2, FItems[i].Cap, Pix(Theme.Text));
+      if FItems[i].KeyText <> '' then
+      begin
+        B.FontHeight := S_(13);
+        B.TextOut(Width - S_(18), y + (ih - B.TextSize('Ag').cy) div 2, FItems[i].KeyText, Pix(Theme.Muted), taRightJustify);
+      end;
+    end;
+    Inc(y, ih);
+  end;
+end;
+
+procedure TFlatContextMenu.DoMove(Sender: TObject; Shift: TShiftState; X, Y: Integer);
+var
+  h: Integer;
+begin
+  h := ItemAt(Y);
+  if h <> FHover then begin FHover := h; DiscardBitmap; end;
+end;
+
+procedure TFlatContextMenu.DoUp(Sender: TObject; Button: TMouseButton; Shift: TShiftState; X, Y: Integer);
+var
+  i, cmd: Integer;
+begin
+  i := ItemAt(Y);
+  if i < 0 then Exit;
+  cmd := FItems[i].Cmd;
+  Close;
+  if Assigned(FOnCommand) then FOnCommand(cmd);
+end;
+
+function TFlatContextMenu.HandleKey(Key: Word): Boolean;
+var
+  i, d, n, cmd: Integer;
+begin
+  Result := False;
+  n := Length(FItems);
+  if (not Visible) or (n = 0) then Exit;
+  case Key of
+    VK_DOWN, VK_UP:
+      begin
+        if Key = VK_DOWN then d := 1 else d := -1;
+        i := FHover;
+        repeat
+          i := (i + d + n) mod n;
+          if (FHover < 0) and (d < 0) then i := n - 1;
+        until not FItems[i].Sep;
+        FHover := i;
+        DiscardBitmap;
+        Result := True;
+      end;
+    VK_RETURN:
+      begin
+        Result := True;
+        if FHover < 0 then Exit;
+        cmd := FItems[FHover].Cmd;
+        Close;
+        if Assigned(FOnCommand) then FOnCommand(cmd);
+      end;
+  end;
 end;
 
 { ===================================================================== TFlatStatus }

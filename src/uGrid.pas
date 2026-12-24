@@ -15,7 +15,7 @@ interface
 
 uses LazUTF8,
   Classes, SysUtils, Graphics, Controls, Forms, StdCtrls, ExtCtrls, LCLType, LMessages, Math, Types,
-  BGRABitmap, BGRABitmapTypes, BGRAVirtualScreen, uTheme;
+  BGRABitmap, BGRABitmapTypes, BGRAVirtualScreen, uTheme, uFlat;
 
 type
   TGridHAlign = (ghAuto, ghLeft, ghCenter, ghRight);
@@ -115,6 +115,9 @@ type
   end;
 
   TGridSelectMode = (gsCells, gsRows);
+  { where a right click fell }
+  TGridArea = (gaCell, gaColTitle, gaRowTitle);
+  TGridContextEvent = procedure(Sender: TObject; Area: TGridArea; const AtScreen: TPoint) of object;
   { a block of cells to show with a colour round it ($RRGGBB), as the references of a formula that is being typed }
   TGridHighlight = record
     R1, C1, R2, C2: Integer;
@@ -140,6 +143,7 @@ type
     FTopRow, FLeftCol: Integer;
     FShowColTitles, FShowRowTitles: Boolean;
     FSelectMode: TGridSelectMode;
+    FOnContext: TGridContextEvent;
     FReadOnly, FOverflowText, FColSizing, FRowSizing: Boolean;
     FFontSize: Integer;
     FCols, FRows: TGridSpans;
@@ -267,6 +271,9 @@ type
     procedure WidenForFigure(r, c: Integer);
     procedure AutoFitRow(r: Integer);
     procedure SelectAll;
+    { whole columns or rows from a to b; the active cell is in the first row or column, as in other spreadsheets }
+    procedure SelectCols(a, b: Integer);
+    procedure SelectRows(a, b: Integer);
     procedure ShowCell(r, c: Integer);                 { scrolls it into view }
     { Pointing: while a formula is typed (in the cell editor or in a field of the program) a click or drag on cells, or the arrow keys
       in the editor in enter mode, do not move the selection but report the block (OnPoint, Final when the mouse is let go or after
@@ -314,6 +321,8 @@ type
     property FontSize: Integer read FFontSize write SetFontSize;                  { 96 dpi pixels }
     property OnSelect: TNotifyEvent read FOnSelect write FOnSelect;
     property OnTitleClick: TGridTitleEvent read FOnTitleClick write FOnTitleClick;
+    { a right click: the clicked cell, row or column is selected first, unless it was inside the selection }
+    property OnContext: TGridContextEvent read FOnContext write FOnContext;
     property OnCellDblClick: TGridCellEvent read FOnCellDblClick write FOnCellDblClick;
     property OnCellButton: TGridCellEvent read FOnCellButton write FOnCellButton;      { the button of a cell (see TGridModel.CellButton) was clicked }
     property OnEdited: TGridCellEvent read FOnEdited write FOnEdited;
@@ -1625,6 +1634,36 @@ begin
   if Assigned(FOnSelect) then FOnSelect(Self);
 end;
 
+procedure TFlatGrid.SelectCols(a, b: Integer);
+var
+  t: Integer;
+begin
+  if (FModel = nil) or (FModel.RowCount = 0) then Exit;
+  if FEditing then CommitEdit;
+  t := 0;
+  while (t < FModel.RowCount - 1) and (FModel.RowHeight(t) <= 0) do Inc(t);
+  Origin(t, a);
+  FRow := t; FCol := a;
+  FAnchorR := FModel.RowCount - 1; FAnchorC := b;
+  DiscardBitmap;
+  if Assigned(FOnSelect) then FOnSelect(Self);
+end;
+
+procedure TFlatGrid.SelectRows(a, b: Integer);
+var
+  l: Integer;
+begin
+  if (FModel = nil) or (FModel.ColCount = 0) then Exit;
+  if FEditing then CommitEdit;
+  l := 0;
+  while (l < FModel.ColCount - 1) and (FModel.ColWidth(l) <= 0) do Inc(l);
+  Origin(a, l);
+  FRow := a; FCol := l;
+  FAnchorR := b; FAnchorC := FModel.ColCount - 1;
+  DiscardBitmap;
+  if Assigned(FOnSelect) then FOnSelect(Self);
+end;
+
 procedure TFlatGrid.SelectAll;
 begin
   if FModel = nil then Exit;
@@ -1821,6 +1860,7 @@ var
   rc: TRect;
 begin
   inherited MouseDown(Button, Shift, X, Y);
+  CloseFlatPopups;
   if FModel = nil then Exit;
   BuildLayout;
   if (X >= FTitleW) and (Y >= FTitleH) and ((FModel.ObjectCount > 0) or (FObj >= 0)) and not (FEditing and QueryPoint) then
@@ -1843,6 +1883,36 @@ begin
       Exit;
     end;
     SetObj(-1);
+  end;
+  if (Button = mbRight) and Assigned(FOnContext) then
+  begin
+    if FEditing then CommitEdit;
+    if not Focused then SetFocus;
+    k := -1;
+    if FShowColTitles and (Y < FTitleH) and (X >= FTitleW) then
+    begin
+      c := ColOf(X);
+      if c < 0 then Exit;
+      with Selection do
+        if not ((c >= Left) and (c <= Right) and (Top = 0) and (Bottom >= FModel.RowCount - 1)) then SelectCols(c, c);
+      k := Ord(gaColTitle);
+    end
+    else if FShowRowTitles and (X < FTitleW) and (Y >= FTitleH) then
+    begin
+      r := RowOf(Y);
+      if r < 0 then Exit;
+      with Selection do
+        if not ((r >= Top) and (r <= Bottom) and (Left = 0) and (Right >= FModel.ColCount - 1)) then SelectRows(r, r);
+      k := Ord(gaRowTitle);
+    end
+    else if (X >= FTitleW) and (Y >= FTitleH) and CellAt(X, Y, r, c) then
+    begin
+      with Selection do
+        if not ((r >= Top) and (r <= Bottom) and (c >= Left) and (c <= Right)) then SelectCell(r, c);
+      k := Ord(gaCell);
+    end;
+    if k >= 0 then FOnContext(Self, TGridArea(k), ClientToScreen(Point(X, Y)));
+    Exit;
   end;
   if Button <> mbLeft then begin if not Focused then SetFocus; Exit; end;
   BuildLayout;
@@ -1892,6 +1962,12 @@ begin
     MouseMove(Shift, X, Y);
     Exit;
   end;
+  { the corner between them selects everything }
+  if FShowColTitles and FShowRowTitles and (X < FTitleW) and (Y < FTitleH) and (FSelectMode = gsCells) then
+  begin
+    SelectAll;
+    Exit;
+  end;
   { column and row titles: a border to size, the title to select }
   if FShowColTitles and (Y < FTitleH) and (X >= FTitleW) then
   begin
@@ -1907,18 +1983,8 @@ begin
     begin
       FDrag := 6;
       FDragIndex := c;
-      FAnchorC := c; FAnchorR := 0; FRow := FModel.RowCount - 1; FCol := c;
-      if ssShift in Shift then begin FAnchorC := FAnchorC; end;
-      if FSelectMode = gsCells then
-      begin
-        FAnchorR := 0;
-        FRow := FModel.RowCount - 1;
-        FCol := c;
-        { the active cell stays in view: its row is the top one }
-        FRow := Max(0, Min(FRow, FModel.RowCount - 1));
-      end;
-      DiscardBitmap;
-      if Assigned(FOnSelect) then FOnSelect(Self);
+      { Shift: from the column the selection started at to this one }
+      if ssShift in Shift then SelectCols(FCol, c) else SelectCols(c, c);
     end;
     Exit;
   end;
@@ -1936,10 +2002,14 @@ begin
     begin
       FDrag := 7;
       FDragIndex := r;
-      FAnchorR := r; FAnchorC := 0; FRow := r; FCol := FModel.ColCount - 1;
-      if FSelectMode = gsRows then begin FCol := 0; end;
-      DiscardBitmap;
-      if Assigned(FOnSelect) then FOnSelect(Self);
+      if FSelectMode = gsRows then
+      begin
+        FAnchorR := r; FRow := r; FCol := 0; FAnchorC := 0;
+        DiscardBitmap;
+        if Assigned(FOnSelect) then FOnSelect(Self);
+      end
+      else if ssShift in Shift then SelectRows(FRow, r)
+      else SelectRows(r, r);
     end;
     Exit;
   end;
