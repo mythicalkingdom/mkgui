@@ -109,6 +109,11 @@ type
     procedure ToggleGroup(isRow: Boolean; i: Integer); virtual;
     function FrozenRows: Integer; virtual;
     function FrozenCols: Integer; virtual;
+    { a view split into panes that scroll apart: the rows and columns the upper and the left pane hold (0 none).  Not used
+      while something is frozen.  SetSplit: the user dragged or double-clicked the divider }
+    function SplitRows: Integer; virtual;
+    function SplitCols: Integer; virtual;
+    procedure SetSplit(rows, cols: Integer); virtual;
     { the last cell that has something in it: Ctrl+End }
     procedure UsedExtent(out lastRow, lastCol: Integer); virtual;
 
@@ -166,8 +171,21 @@ type
   end;
   TGridSpans = array of TGridSpan;
 
+  { where the panes of a view are scrolled to, and which one is worked in (kept by a program for each sheet) }
+  TGridView = record
+    TopRow, LeftCol: Integer;            { of the pane worked in }
+    OtherTop, OtherLeft: Integer;
+    PaneV, PaneH: Integer;               { 0 the upper (left) pane, 1 the lower (right) }
+  end;
+
   TFlatGrid = class(TBGRAVirtualScreen)
   private
+    { the panes.  FRows, FCols, FTopRow and FLeftCol are those of the pane being worked in (or drawn); FAllRows and
+      FAllCols are what is on screen altogether }
+    FPaneRows, FPaneCols: array[0..1] of TGridSpans;
+    FAllRows, FAllCols: TGridSpans;
+    FPaneV, FPaneH, FOtherTop, FOtherLeft: Integer;
+    FSplitH, FSplitW: Integer;           { pixels of the upper and the left pane, 0 not split }
     FModel: TGridModel;
     FRow, FCol, FAnchorR, FAnchorC: Integer;
     { the areas selected before the one being worked on (Ctrl+click); FKeepAreas: the next new selection adds to them }
@@ -256,6 +274,20 @@ type
     procedure BuildLayout;
     function FrozenR: Integer;
     function FrozenC: Integer;
+    function SplitR: Integer;
+    function SplitC: Integer;
+    function SplitBar: Integer;
+    function OrgX: Integer;                    { where the cells of the pane begin and end }
+    function OrgY: Integer;
+    function EndX: Integer;
+    function EndY: Integer;
+    procedure SetPane(v, h: Integer);
+    procedure PaneAt(x, y: Integer; out v, h: Integer);
+    function OnDivider(x, y: Integer): Integer;       { 0 no, 1 the one between upper and lower, 2 left and right, 3 where they cross }
+    procedure DragDivider(x, y: Integer);
+    procedure DrawSheet(B: TBGRABitmap; const sel: TRect);
+    function GetView: TGridView;
+    procedure SetView(const v: TGridView);
     function FitFont(B: TBGRABitmap; r, c: Integer; out txt: string; out wrap: Boolean): Boolean;
     procedure SetZoom(v: Integer);
     function ButtonRect(const rc: TRect): TRect;
@@ -362,6 +394,10 @@ type
     function AreaCount: Integer;
     function AreaAt(i: Integer): TRect;
     procedure AddArea;
+    { splits above and to the left of the current cell (in the middle of the view from its first cell), or takes the split
+      away }
+    procedure ToggleSplit;
+    property View: TGridView read GetView write SetView;
     property TopRow: Integer read FTopRow write SetTop;
     property LeftCol: Integer read FLeftCol write SetLeft;
     property ShowColTitles: Boolean read FShowColTitles write SetShowColTitles;
@@ -757,6 +793,20 @@ begin
   Result := 0;
 end;
 
+function TGridModel.SplitRows: Integer;
+begin
+  Result := 0;
+end;
+
+function TGridModel.SplitCols: Integer;
+begin
+  Result := 0;
+end;
+
+procedure TGridModel.SetSplit(rows, cols: Integer);
+begin
+end;
+
 function TGridModel.ObjectClick(i: Integer): Boolean;
 begin
   Result := False;
@@ -921,6 +971,9 @@ begin
   FRow := 0; FCol := 0; FAnchorR := 0; FAnchorC := 0;
   SetLength(FAreas, 0); FKeepAreas := False;
   FTopRow := FrozenR; FLeftCol := FrozenC;
+  { a split view starts with the second pane carrying on where the first one ends }
+  FPaneV := 0; FPaneH := 0;
+  FOtherTop := SplitR; FOtherLeft := SplitC;
   Invalid;
 end;
 
@@ -952,6 +1005,168 @@ begin
   if FModel = nil then Result := 0 else Result := Max(0, Min(FModel.FrozenCols, FModel.ColCount));
 end;
 
+function TFlatGrid.SplitR: Integer;
+begin
+  if (FModel = nil) or (FrozenR > 0) or (FrozenC > 0) then Result := 0
+  else Result := Max(0, Min(FModel.SplitRows, FModel.RowCount - 1));
+end;
+
+function TFlatGrid.SplitC: Integer;
+begin
+  if (FModel = nil) or (FrozenR > 0) or (FrozenC > 0) then Result := 0
+  else Result := Max(0, Min(FModel.SplitCols, FModel.ColCount - 1));
+end;
+
+function TFlatGrid.SplitBar: Integer;
+begin
+  Result := Max(4, Z(5));
+end;
+
+function TFlatGrid.OrgX: Integer;
+begin
+  Result := FTitleW;
+  if (FSplitW > 0) and (FPaneH = 1) then Inc(Result, FSplitW + SplitBar);
+end;
+
+function TFlatGrid.OrgY: Integer;
+begin
+  Result := FTitleH;
+  if (FSplitH > 0) and (FPaneV = 1) then Inc(Result, FSplitH + SplitBar);
+end;
+
+function TFlatGrid.EndX: Integer;
+begin
+  if (FSplitW > 0) and (FPaneH = 0) then Result := FTitleW + FSplitW else Result := Width;
+end;
+
+function TFlatGrid.EndY: Integer;
+begin
+  if (FSplitH > 0) and (FPaneV = 0) then Result := FTitleH + FSplitH else Result := Height;
+end;
+
+procedure TFlatGrid.SetPane(v, h: Integer);
+var
+  t: Integer;
+begin
+  BuildLayout;
+  if FSplitH = 0 then v := 0;
+  if FSplitW = 0 then h := 0;
+  if v <> FPaneV then
+  begin
+    t := FTopRow; FTopRow := FOtherTop; FOtherTop := t;
+    FPaneV := v;
+    FRows := FPaneRows[v];
+  end;
+  if h <> FPaneH then
+  begin
+    t := FLeftCol; FLeftCol := FOtherLeft; FOtherLeft := t;
+    FPaneH := h;
+    FCols := FPaneCols[h];
+  end;
+end;
+
+procedure TFlatGrid.PaneAt(x, y: Integer; out v, h: Integer);
+begin
+  BuildLayout;
+  v := FPaneV;
+  h := FPaneH;
+  if (FSplitH > 0) and (y >= FTitleH) then v := Ord(y >= FTitleH + FSplitH);
+  if (FSplitW > 0) and (x >= FTitleW) then h := Ord(x >= FTitleW + FSplitW);
+end;
+
+function TFlatGrid.OnDivider(x, y: Integer): Integer;
+begin
+  BuildLayout;
+  Result := 0;
+  if (FSplitH > 0) and (y >= FTitleH + FSplitH - 1) and (y <= FTitleH + FSplitH + SplitBar) and (x < Width - BarReach) then
+    Result := 1;
+  if (FSplitW > 0) and (x >= FTitleW + FSplitW - 1) and (x <= FTitleW + FSplitW + SplitBar) and (y < Height - BarReach) then
+    Inc(Result, 2);
+end;
+
+{ the divider follows the mouse from row border to row border; dragged to the headings it takes that split away }
+procedure TFlatGrid.DragDivider(x, y: Integer);
+var
+  rows, cols, at, want: Integer;
+begin
+  rows := FModel.SplitRows;
+  cols := FModel.SplitCols;
+  if FDrag in [13, 15] then
+  begin
+    want := y - FTitleH;
+    rows := 0; at := 0;
+    while (rows < FModel.RowCount - 1) and (at + RowH(rows) div 2 < want) and (at < Height - FTitleH - Z(60)) do
+    begin Inc(at, RowH(rows)); Inc(rows); end;
+  end;
+  if FDrag in [14, 15] then
+  begin
+    want := x - FTitleW;
+    cols := 0; at := 0;
+    while (cols < FModel.ColCount - 1) and (at + ColW(cols) div 2 < want) and (at < Width - FTitleW - Z(100)) do
+    begin Inc(at, ColW(cols)); Inc(cols); end;
+  end;
+  if (rows <> FModel.SplitRows) or (cols <> FModel.SplitCols) then
+  begin
+    FModel.SetSplit(rows, cols);
+    Invalid;
+  end;
+end;
+
+procedure TFlatGrid.ToggleSplit;
+var
+  r, c, rows, cols, k: Integer;
+begin
+  if FModel = nil then Exit;
+  BuildLayout;
+  if (FModel.SplitRows > 0) or (FModel.SplitCols > 0) then
+  begin
+    { the view stays where the upper left pane was }
+    SetPane(0, 0);
+    FModel.SetSplit(0, 0);
+    Invalid;
+    Exit;
+  end;
+  r := Max(0, FRow - FTopRow);
+  c := Max(0, FCol - FLeftCol);
+  if (r = 0) and (c = 0) then
+  begin
+    r := Max(1, Length(FRows) div 2);
+    c := Max(1, Length(FCols) div 2);
+  end;
+  { the pane holds as many rows and columns as lie above and left of the cell }
+  rows := r;
+  cols := c;
+  FModel.SetSplit(rows, cols);
+  FOtherTop := FTopRow;
+  FOtherLeft := FLeftCol;
+  FPaneV := Ord(rows > 0);
+  FPaneH := Ord(cols > 0);
+  if rows > 0 then begin k := FTopRow + rows; FTopRow := Min(k, FModel.RowCount - 1); end;
+  if cols > 0 then begin k := FLeftCol + cols; FLeftCol := Min(k, FModel.ColCount - 1); end;
+  Invalid;
+end;
+
+function TFlatGrid.GetView: TGridView;
+begin
+  Result.TopRow := FTopRow;
+  Result.LeftCol := FLeftCol;
+  Result.OtherTop := FOtherTop;
+  Result.OtherLeft := FOtherLeft;
+  Result.PaneV := FPaneV;
+  Result.PaneH := FPaneH;
+end;
+
+procedure TFlatGrid.SetView(const v: TGridView);
+begin
+  FTopRow := Max(0, v.TopRow);
+  FLeftCol := Max(0, v.LeftCol);
+  FOtherTop := Max(0, v.OtherTop);
+  FOtherLeft := Max(0, v.OtherLeft);
+  FPaneV := v.PaneV and 1;
+  FPaneH := v.PaneH and 1;
+  Invalid;
+end;
+
 function TFlatGrid.RowH(r: Integer): Integer;
 begin
   if FModel.RowHeight(r) <= 0 then Result := 0       { hidden }
@@ -980,20 +1195,21 @@ end;
 
 procedure TFlatGrid.BuildLayout;
 var
-  i, x, y, n, fr, fc, digits: Integer;
+  stopX, stopY: Integer;
+  i, x, y, n, fr, fc, digits, sr, sc, p: Integer;
   bmp: TBGRABitmap;
 
   procedure AddCol(c: Integer);
   begin
     if Length(FCols) <= n then SetLength(FCols, n + 16);
-    FCols[n].Index := c; FCols[n].Pos := x; FCols[n].Size := ColW(c);
+    FCols[n].Index := c; FCols[n].Pos := x; FCols[n].Size := Min(ColW(c), stopX - x);
     Inc(x, FCols[n].Size); Inc(n);
   end;
 
   procedure AddRow(r: Integer);
   begin
     if Length(FRows) <= n then SetLength(FRows, n + 16);
-    FRows[n].Index := r; FRows[n].Pos := y; FRows[n].Size := RowH(r);
+    FRows[n].Index := r; FRows[n].Pos := y; FRows[n].Size := Min(RowH(r), stopY - y);
     Inc(y, FRows[n].Size); Inc(n);
   end;
 
@@ -1002,6 +1218,11 @@ begin
   FLayoutOk := True;
   SetLength(FCols, 0);
   SetLength(FRows, 0);
+  for i := 0 to 1 do begin FPaneRows[i] := nil; FPaneCols[i] := nil; end;
+  FAllRows := nil;
+  FAllCols := nil;
+  FSplitH := 0;
+  FSplitW := 0;
   FTitleW := 0;
   FTitleH := 0;
   if FModel = nil then Exit;
@@ -1022,16 +1243,48 @@ begin
   Inc(FTitleH, FMarginH);
   fr := FrozenR;
   fc := FrozenC;
-  x := FTitleW; n := 0;
-  for i := 0 to fc - 1 do begin if x >= Width then Break; AddCol(i); end;
-  i := Max(FLeftCol, fc);
-  while (i < FModel.ColCount) and (x < Width) do begin AddCol(i); Inc(i); end;
-  SetLength(FCols, n);
-  y := FTitleH; n := 0;
-  for i := 0 to fr - 1 do begin if y >= Height then Break; AddRow(i); end;
-  i := Max(FTopRow, fr);
-  while (i < FModel.RowCount) and (y < Height) do begin AddRow(i); Inc(i); end;
-  SetLength(FRows, n);
+  { the size of the upper and left pane: that of the first rows and columns, wherever the pane is scrolled to }
+  sr := SplitR;
+  sc := SplitC;
+  for i := 0 to sr - 1 do if FSplitH < Height then Inc(FSplitH, RowH(i));
+  for i := 0 to sc - 1 do if FSplitW < Width then Inc(FSplitW, ColW(i));
+  if sr > 0 then FSplitH := Max(Z(6), Min(FSplitH, Height - FTitleH - Z(60)));
+  if sc > 0 then FSplitW := Max(Z(6), Min(FSplitW, Width - FTitleW - Z(100)));
+  if FSplitH = 0 then FPaneV := 0;
+  if FSplitW = 0 then FPaneH := 0;
+
+  for p := 0 to Ord(FSplitW > 0) do
+  begin
+    FCols := nil;
+    n := 0;
+    x := FTitleW;
+    if p = 1 then x := FTitleW + FSplitW + SplitBar;
+    stopX := MaxInt div 2;
+    if (FSplitW > 0) and (p = 0) then stopX := FTitleW + FSplitW;
+    if p = 0 then for i := 0 to fc - 1 do begin if x >= Width then Break; AddCol(i); end;
+    if p = FPaneH then i := Max(FLeftCol, fc) else i := Max(FOtherLeft, 0);
+    while (i < FModel.ColCount) and (x < Min(stopX, Width)) do begin AddCol(i); Inc(i); end;
+    SetLength(FCols, n);
+    FPaneCols[p] := FCols;
+  end;
+  for p := 0 to Ord(FSplitH > 0) do
+  begin
+    FRows := nil;
+    n := 0;
+    y := FTitleH;
+    if p = 1 then y := FTitleH + FSplitH + SplitBar;
+    stopY := MaxInt div 2;
+    if (FSplitH > 0) and (p = 0) then stopY := FTitleH + FSplitH;
+    if p = 0 then for i := 0 to fr - 1 do begin if y >= Height then Break; AddRow(i); end;
+    if p = FPaneV then i := Max(FTopRow, fr) else i := Max(FOtherTop, 0);
+    while (i < FModel.RowCount) and (y < Min(stopY, Height)) do begin AddRow(i); Inc(i); end;
+    SetLength(FRows, n);
+    FPaneRows[p] := FRows;
+  end;
+  FCols := FPaneCols[FPaneH];
+  FRows := FPaneRows[FPaneV];
+  FAllCols := Concat(FPaneCols[0], FPaneCols[1]);
+  FAllRows := Concat(FPaneRows[0], FPaneRows[1]);
 end;
 
 function TFlatGrid.SpanOf(const a: TGridSpans; i: Integer; out p: TGridSpan): Boolean;
@@ -1050,10 +1303,10 @@ begin
   r := -1; c := -1;
   if FModel = nil then Exit(False);
   BuildLayout;
-  for k := 0 to High(FCols) do
-    if (X >= FCols[k].Pos) and (X < FCols[k].Pos + FCols[k].Size) then c := FCols[k].Index;
-  for k := 0 to High(FRows) do
-    if (Y >= FRows[k].Pos) and (Y < FRows[k].Pos + FRows[k].Size) then r := FRows[k].Index;
+  for k := 0 to High(FAllCols) do
+    if (X >= FAllCols[k].Pos) and (X < FAllCols[k].Pos + FAllCols[k].Size) then c := FAllCols[k].Index;
+  for k := 0 to High(FAllRows) do
+    if (Y >= FAllRows[k].Pos) and (Y < FAllRows[k].Pos + FAllRows[k].Size) then r := FAllRows[k].Index;
   Result := (r >= 0) and (c >= 0);
 end;
 
@@ -1063,8 +1316,8 @@ var
 begin
   Result := -1;
   BuildLayout;
-  for k := 0 to High(FRows) do
-    if (y >= FRows[k].Pos) and (y < FRows[k].Pos + FRows[k].Size) then Result := FRows[k].Index;
+  for k := 0 to High(FAllRows) do
+    if (y >= FAllRows[k].Pos) and (y < FAllRows[k].Pos + FAllRows[k].Size) then Result := FAllRows[k].Index;
 end;
 
 function TFlatGrid.ColOf(x: Integer): Integer;
@@ -1073,8 +1326,8 @@ var
 begin
   Result := -1;
   BuildLayout;
-  for k := 0 to High(FCols) do
-    if (x >= FCols[k].Pos) and (x < FCols[k].Pos + FCols[k].Size) then Result := FCols[k].Index;
+  for k := 0 to High(FAllCols) do
+    if (x >= FAllCols[k].Pos) and (x < FAllCols[k].Pos + FAllCols[k].Size) then Result := FAllCols[k].Index;
 end;
 
 function TFlatGrid.SpanRect(r1, c1, r2, c2: Integer; out rc: TRect): Boolean;
@@ -1160,24 +1413,16 @@ end;
 
 { ---- drawing ---- }
 
-procedure TFlatGrid.Redraw(Sender: TObject; B: TBGRABitmap);
+procedure TFlatGrid.DrawSheet(B: TBGRABitmap; const sel: TRect);
 var
   k, m, r, c, r1, c1, r2, c2: Integer;
   rc: TRect;
-  sel: TRect;
   done: array of Int64;
   nd, key: Int64;
   seen: Boolean;
   i: Integer;
   pass: Integer;
 begin
-  B.Fill(Pix(Theme.Bg));
-  B.FontQuality := fqFineAntialiasing;
-  B.FontName := Theme.SansName;
-  if FModel = nil then Exit;
-  FModel.BeginPaint;
-  BuildLayout;
-  sel := Selection;
   SetLength(done, 0);
   nd := 0;
   for pass := 0 to 1 do                 { the cells, then the selection and the grid on top of them }
@@ -1205,16 +1450,58 @@ begin
             (r = FRow) and (c = FCol));
       end;
   end;
+end;
+
+procedure TFlatGrid.Redraw(Sender: TObject; B: TBGRABitmap);
+var
+  sel, whole: TRect;
+  v, h, wasV, wasH, x, y: Integer;
+begin
+  B.Fill(Pix(Theme.Bg));
+  B.FontQuality := fqFineAntialiasing;
+  B.FontName := Theme.SansName;
+  if FModel = nil then Exit;
+  FModel.BeginPaint;
+  BuildLayout;
+  sel := Selection;
+  wasV := FPaneV;
+  wasH := FPaneH;
+  whole := B.ClipRect;
+  { each pane draws what it shows, the one worked in last }
+  for v := Ord(FSplitH > 0) downto 0 do
+    for h := Ord(FSplitW > 0) downto 0 do
+    begin
+      SetPane(v xor (wasV and Ord(FSplitH > 0)), h xor (wasH and Ord(FSplitW > 0)));
+      if (FSplitH > 0) or (FSplitW > 0) then B.ClipRect := Rect(OrgX, OrgY, EndX, EndY);
+      DrawSheet(B, sel);
+      DrawHighlights(B);
+      DrawArrows(B);
+      DrawFill(B);
+      DrawObjects(B);
+    end;
+  SetPane(wasV, wasH);
+  B.ClipRect := whole;
   { the lines between the frozen part and the rest }
   if (FrozenC > 0) and (FrozenC < Length(FCols)) then
     B.DrawLineAntialias(FCols[FrozenC].Pos, FTitleH, FCols[FrozenC].Pos, Height, Pix(Theme.Muted), 1);
   if (FrozenR > 0) and (FrozenR < Length(FRows)) then
     B.DrawLineAntialias(FTitleW, FRows[FrozenR].Pos, Width, FRows[FrozenR].Pos, Pix(Theme.Muted), 1);
-  DrawHighlights(B);
-  DrawArrows(B);
-  DrawFill(B);
-  DrawObjects(B);
   DrawTitles(B, sel);
+  { the dividers of a split view }
+  if FSplitH > 0 then
+  begin
+    y := FTitleH + FSplitH;
+    B.FillRect(0, y, Width, y + SplitBar, Pix(Theme.Panel), dmSet);
+    B.FillRect(0, y, Width, y + 1, Pix(Theme.Muted), dmSet);
+    B.FillRect(0, y + SplitBar - 1, Width, y + SplitBar, Pix(Theme.Muted), dmSet);
+  end;
+  if FSplitW > 0 then
+  begin
+    x := FTitleW + FSplitW;
+    B.FillRect(x, 0, x + SplitBar, Height, Pix(Theme.Panel), dmSet);
+    B.FillRect(x, 0, x + 1, Height, Pix(Theme.Muted), dmSet);
+    B.FillRect(x + SplitBar - 1, 0, x + SplitBar, Height, Pix(Theme.Muted), dmSet);
+  end;
   DrawPrompt(B);
   DrawBars(B);
 end;
@@ -1586,12 +1873,12 @@ begin
   if FShowColTitles then
   begin
     B.FillRect(0, 0, Width, FTitleH, Pix(Theme.Panel), dmSet);
-    for k := 0 to High(FCols) do
+    for k := 0 to High(FAllCols) do
     begin
-      i := FCols[k].Index;
+      i := FAllCols[k].Index;
       hot := InSelection(i, 0, i, MaxInt);
       if Length(FAreas) = 0 then hot := (i >= sel.Left) and (i <= sel.Right);
-      rc := Rect(FCols[k].Pos, 0, FCols[k].Pos + FCols[k].Size, FTitleH);
+      rc := Rect(FAllCols[k].Pos, 0, FAllCols[k].Pos + FAllCols[k].Size, FTitleH);
       if hot then B.FillRect(rc.Left, rc.Top, rc.Right, rc.Bottom, Pix(Theme.AccentSoft), dmSet);
       B.FillRect(rc.Right - 1, rc.Top, rc.Right, rc.Bottom, Pix(Theme.Line), dmSet);
       s := FModel.ColTitle(i);
@@ -1608,12 +1895,12 @@ begin
   if FShowRowTitles then
   begin
     B.FillRect(0, FTitleH, FTitleW, Height, Pix(Theme.Panel), dmSet);
-    for k := 0 to High(FRows) do
+    for k := 0 to High(FAllRows) do
     begin
-      i := FRows[k].Index;
+      i := FAllRows[k].Index;
       hot := InSelection(0, i, MaxInt, i);
       if Length(FAreas) = 0 then hot := (i >= sel.Top) and (i <= sel.Bottom);
-      rc := Rect(0, FRows[k].Pos, FTitleW, FRows[k].Pos + FRows[k].Size);
+      rc := Rect(0, FAllRows[k].Pos, FTitleW, FAllRows[k].Pos + FAllRows[k].Size);
       if hot then B.FillRect(rc.Left, rc.Top, rc.Right, rc.Bottom, Pix(Theme.AccentSoft), dmSet);
       B.FillRect(rc.Left, rc.Bottom - 1, rc.Right, rc.Bottom, Pix(Theme.Line), dmSet);
       s := FModel.RowTitle(i);
@@ -1727,7 +2014,7 @@ var
   avail, h, t, k: Integer;
 begin
   { the row r is the last one that is wholly in view: the first row of the view is found going up from it }
-  avail := Height - FTitleH - BarSpace;
+  avail := Min(EndY, Height - BarSpace) - OrgY;
   for k := 0 to FrozenR - 1 do Dec(avail, RowH(k));
   h := RowH(r);
   t := r;
@@ -1739,7 +2026,7 @@ procedure TFlatGrid.FitLeft(c: Integer);
 var
   avail, w, t, k: Integer;
 begin
-  avail := Width - FTitleW - BarSpace;
+  avail := Min(EndX, Width - BarSpace) - OrgX;
   for k := 0 to FrozenC - 1 do Dec(avail, ColW(k));
   w := ColW(c);
   t := c;
@@ -1761,7 +2048,7 @@ begin
     begin
       last := -1;
       for k := 0 to High(FRows) do
-        if FRows[k].Pos + FRows[k].Size <= Height - BarSpace then last := FRows[k].Index;
+        if FRows[k].Pos + RowH(FRows[k].Index) <= Min(EndY, Height - BarSpace) then last := FRows[k].Index;
       if (r > last) then FitTop(r);
     end;
   end;
@@ -1772,7 +2059,7 @@ begin
     begin
       last := -1;
       for k := 0 to High(FCols) do
-        if FCols[k].Pos + FCols[k].Size <= Width - BarSpace then last := FCols[k].Index;
+        if FCols[k].Pos + ColW(FCols[k].Index) <= Min(EndX, Width - BarSpace) then last := FCols[k].Index;
       if (c > last) then FitLeft(c);
     end;
   end;
@@ -2053,21 +2340,37 @@ begin
 end;
 
 function TFlatGrid.DoMouseWheel(Shift: TShiftState; WheelDelta: Integer; MousePos: TPoint): Boolean;
+var
+  v, h, wasV, wasH: Integer;
 begin
   Result := True;
   if FModel = nil then Exit;
   if ssCtrl in Shift then
-    Zoom := FZoom + Sign(WheelDelta) * 10
-  else if ssShift in Shift then
-    SetLeft(FLeftCol - Sign(WheelDelta) * 2)
-  else
-    SetTop(FTopRow - Sign(WheelDelta) * 3);
+  begin
+    Zoom := FZoom + Sign(WheelDelta) * 10;
+    Exit;
+  end;
+  wasV := FPaneV;
+  wasH := FPaneH;
+  PaneAt(MousePos.X, MousePos.Y, v, h);
+  SetPane(v, h);
+  if ssShift in Shift then SetLeft(FLeftCol - Sign(WheelDelta) * 2)
+  else SetTop(FTopRow - Sign(WheelDelta) * 3);
+  SetPane(wasV, wasH);
 end;
 
 function TFlatGrid.DoMouseWheelHorz(Shift: TShiftState; WheelDelta: Integer; MousePos: TPoint): Boolean;
+var
+  v, h, wasV, wasH: Integer;
 begin
   Result := True;
-  if FModel <> nil then SetLeft(FLeftCol + Sign(WheelDelta) * 2);
+  if FModel = nil then Exit;
+  wasV := FPaneV;
+  wasH := FPaneH;
+  PaneAt(MousePos.X, MousePos.Y, v, h);
+  SetPane(v, h);
+  SetLeft(FLeftCol + Sign(WheelDelta) * 2);
+  SetPane(wasV, wasH);
 end;
 
 { ---- mouse ---- }
@@ -2095,7 +2398,7 @@ end;
 
 procedure TFlatGrid.MouseDown(Button: TMouseButton; Shift: TShiftState; X, Y: Integer);
 var
-  r, c, k, a, b, t1, t2: Integer;
+  r, c, k, a, b, t1, t2, v, h: Integer;
   rc: TRect;
 begin
   FTabFrom := 0;
@@ -2103,6 +2406,24 @@ begin
   CloseFlatPopups;
   if FModel = nil then Exit;
   BuildLayout;
+  if (Button = mbLeft) and (OnDivider(X, Y) > 0) then
+  begin
+    if FEditing then CommitEdit;
+    if not Focused then SetFocus;
+    FDrag := 12 + OnDivider(X, Y);
+    Exit;
+  end;
+  { the pane clicked in is the one worked in; a click on a scroll bar stays with the one before }
+  if ((FSplitH > 0) or (FSplitW > 0)) and (X < Width - BarReach) and (Y < Height - BarReach) then
+  begin
+    PaneAt(X, Y, v, h);
+    if (v <> FPaneV) or (h <> FPaneH) then
+    begin
+      if FEditing and not QueryPoint then CommitEdit;
+      SetPane(v, h);
+      DiscardBitmap;
+    end;
+  end;
   if (X >= FTitleW) and (Y >= FTitleH) and ((FModel.ObjectCount > 0) or (FObj >= 0)) and not (FEditing and QueryPoint) then
   begin
     k := -1;
@@ -2241,8 +2562,8 @@ begin
   { column and row titles: a border to size, the title to select }
   if FShowColTitles and (Y < FTitleH) and (X >= FTitleW) then
   begin
-    for k := 0 to High(FCols) do
-      if FColSizing and (Abs(X - (FCols[k].Pos + FCols[k].Size)) <= Z(3)) then
+    for k := 0 to High(FAllCols) do
+      if FColSizing and (Abs(X - (FAllCols[k].Pos + FAllCols[k].Size)) <= Z(3)) then
       begin
         if Assigned(FOnSizeBegin) then FOnSizeBegin(Self);
         FDrag := 2; FDragIndex := FCols[k].Index; FDragStart := X; FDragOrigin := FCols[k].Size;
@@ -2261,8 +2582,8 @@ begin
   end;
   if FShowRowTitles and (X < FTitleW) and (Y >= FTitleH) then
   begin
-    for k := 0 to High(FRows) do
-      if FRowSizing and (Abs(Y - (FRows[k].Pos + FRows[k].Size)) <= Z(3)) then
+    for k := 0 to High(FAllRows) do
+      if FRowSizing and (Abs(Y - (FAllRows[k].Pos + FAllRows[k].Size)) <= Z(3)) then
       begin
         if Assigned(FOnSizeBegin) then FOnSizeBegin(Self);
         FDrag := 3; FDragIndex := FRows[k].Index; FDragStart := Y; FDragOrigin := FRows[k].Size;
@@ -2342,7 +2663,18 @@ begin
       Application.CancelHint;
     end;
   end;
+  if (FDrag = 0) and (OnDivider(X, Y) > 0) then
+  begin
+    case OnDivider(X, Y) of
+      1: Cursor := crSizeNS;
+      2: Cursor := crSizeWE;
+    else
+      Cursor := crSizeAll;
+    end;
+    Exit;
+  end;
   case FDrag of
+    13, 14, 15: DragDivider(X, Y);
     10, 11:
       begin
         if FDrag = 10 then EdgeTimer(X, Y);
@@ -2437,16 +2769,16 @@ begin
         end;
       end;
       if FShowColTitles and (Y < FTitleH) and FColSizing then
-        for k := 0 to High(FCols) do
-          if Abs(X - (FCols[k].Pos + FCols[k].Size)) <= Z(3) then near := True;
+        for k := 0 to High(FAllCols) do
+          if Abs(X - (FAllCols[k].Pos + FAllCols[k].Size)) <= Z(3) then near := True;
       if HandleRect(hr) and (X >= hr.Left - Z(2)) and (X <= hr.Right + Z(2)) and (Y >= hr.Top - Z(2)) and (Y <= hr.Bottom + Z(2)) then Cursor := crCross
       else if Assigned(FOnMove) and (not FEditing) and OnSelectionEdge(X, Y) then Cursor := crSizeAll
       else if near then Cursor := crSizeWE
       else
       begin
         if FShowRowTitles and (X < FTitleW) and FRowSizing then
-          for k := 0 to High(FRows) do
-            if Abs(Y - (FRows[k].Pos + FRows[k].Size)) <= Z(3) then near := True;
+          for k := 0 to High(FAllRows) do
+            if Abs(Y - (FAllRows[k].Pos + FAllRows[k].Size)) <= Z(3) then near := True;
         if near then Cursor := crSizeNS else Cursor := crDefault;
       end;
     end;
@@ -2553,7 +2885,7 @@ var
   i, fc: Integer;
 begin
   fc := FrozenC;
-  Result := FTitleW;
+  Result := OrgX;
   for i := 0 to Min(c, fc) - 1 do Inc(Result, ColW(i));
   if c <= fc then exit;
   if c >= Max(FLeftCol, fc) then
@@ -2567,7 +2899,7 @@ var
   i, fr: Integer;
 begin
   fr := FrozenR;
-  Result := FTitleH;
+  Result := OrgY;
   for i := 0 to Min(r, fr) - 1 do Inc(Result, RowH(i));
   if r <= fr then exit;
   if r >= Max(FTopRow, fr) then
@@ -2583,14 +2915,14 @@ var
 begin
   fc := FrozenC;
   split := ColLeft(fc);
-  if (fc > 0) and (x < split) then begin c := 0; p := FTitleW; end
+  if (fc > 0) and (x < split) then begin c := 0; p := OrgX; end
   else begin c := Max(FLeftCol, fc); p := split; end;
   while (x < p) and (c > fc) do begin Dec(c); Dec(p, ColW(c)); end;
   while (c < FModel.ColCount - 1) and (x >= p + ColW(c)) do begin Inc(p, ColW(c)); Inc(c); end;
   dx := Max(0, x - p) * 96 div Max(1, Z(96));
   fr := FrozenR;
   split := RowTop(fr);
-  if (fr > 0) and (y < split) then begin r := 0; p := FTitleH; end
+  if (fr > 0) and (y < split) then begin r := 0; p := OrgY; end
   else begin r := Max(FTopRow, fr); p := split; end;
   while (y < p) and (r > fr) do begin Dec(r); Dec(p, RowH(r)); end;
   while (r < FModel.RowCount - 1) and (y >= p + RowH(r)) do begin Inc(p, RowH(r)); Inc(r); end;
@@ -2664,7 +2996,7 @@ begin
   begin
     FModel.ObjectPlace(i, r, c, dx, dy, w, h);
     if (i = FObj) and ((FDrag = 10) or (FDrag = 11)) then rc := FObjRect else rc := ObjectRect(i);
-    area := Rect(FTitleW, FTitleH, Width, Height);
+    area := Rect(OrgX, OrgY, EndX, EndY);
     if c >= FrozenC then area.Left := ColLeft(FrozenC);
     if r >= FrozenR then area.Top := RowTop(FrozenR);
     if (rc.Right <= area.Left) or (rc.Left >= area.Right) or (rc.Bottom <= area.Top) or (rc.Top >= area.Bottom) then Continue;
@@ -2965,6 +3297,16 @@ begin
   inherited DblClick;
   if FModel = nil then Exit;
   p := ScreenToClient(Mouse.CursorPos);
+  { a divider goes }
+  k := OnDivider(p.X, p.Y);
+  if k > 0 then
+  begin
+    FDrag := 0;
+    SetPane(0, 0);
+    FModel.SetSplit(FModel.SplitRows * Ord(k = 2), FModel.SplitCols * Ord(k = 1));
+    Invalid;
+    Exit;
+  end;
   { the fill handle: down as far as the column beside goes }
   if HandleRect(rc) and (p.X >= rc.Left - Z(2)) and (p.X <= rc.Right + Z(2)) and (p.Y >= rc.Top - Z(2)) and (p.Y <= rc.Bottom + Z(2)) then
   begin
@@ -2974,16 +3316,16 @@ begin
   end;
   { the border of a title: the size that fits }
   if FShowColTitles and FColSizing and (p.Y < FTitleH) and (p.X >= FTitleW) then
-    for k := 0 to High(FCols) do
-      if Abs(p.X - (FCols[k].Pos + FCols[k].Size)) <= Z(3) then
+    for k := 0 to High(FAllCols) do
+      if Abs(p.X - (FAllCols[k].Pos + FAllCols[k].Size)) <= Z(3) then
       begin
         FDrag := 0;
         AutoFitColumn(FCols[k].Index);
         Exit;
       end;
   if FShowRowTitles and FRowSizing and (p.X < FTitleW) and (p.Y >= FTitleH) then
-    for k := 0 to High(FRows) do
-      if Abs(p.Y - (FRows[k].Pos + FRows[k].Size)) <= Z(3) then
+    for k := 0 to High(FAllRows) do
+      if Abs(p.Y - (FAllRows[k].Pos + FAllRows[k].Size)) <= Z(3) then
       begin
         FDrag := 0;
         AutoFitRow(FRows[k].Index);
