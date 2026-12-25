@@ -84,6 +84,12 @@ type
     procedure SpellMenuAt(X, Y: Integer);
   private
     FOwnsDoc, FFlat, FReadOnly: Boolean;
+    FViewer: Boolean;               { a viewer: see AttachViewer }
+    FStripH: Integer;               { viewer: the height of the text, in layout pixels }
+    procedure FitViewer;
+    procedure ViewerKey(var Key: Word; Shift: TShiftState);
+    function GetScrollFraction: Double;
+    procedure SetScrollFraction(V: Double);
     FLastX, FLastY: Integer;
     procedure Redraw;
     procedure RenderBitmap;
@@ -299,6 +305,14 @@ type
       as the text area, without page frames. The view does not own that document. }
     procedure AttachDoc(ADoc: TRichDoc; AFlat: Boolean);
     property ReadOnly: Boolean read FReadOnly write FReadOnly;      { no caret, no editing: for previews }
+    { a viewer shows ADoc as one strip as wide as the window (what a Markdown or HTML preview needs): zoom, a scroll bar, the
+      mouse selects and Ctrl+C copies, a click on a link calls OnLinkClick, the keys scroll; nothing can be changed. The
+      page width of ADoc is set to fit the window (the view does not own the document). After the text of the document was
+      replaced call DocumentReplaced: a viewer keeps its place. }
+    procedure AttachViewer(ADoc: TRichDoc);
+    property Viewer: Boolean read FViewer;
+    property ScrollFraction: Double read GetScrollFraction write SetScrollFraction;      { 0 top .. 1 end, of what can be scrolled }
+    procedure ScrollToPara(Para: Integer);          { the paragraph is at the top of a viewer }
   end;
 
 const
@@ -402,6 +416,99 @@ begin
   FScrollY := 0;
   FScrollX := 0;
   FDirty := True;
+  Redraw;
+end;
+
+procedure TRichView.AttachViewer(ADoc: TRichDoc);
+begin
+  FViewer := True;
+  FReadOnly := True;
+  AttachDoc(ADoc, True);        { a strip, no page frames }
+  FZoom := 100;
+  UpdateZ;
+  FitViewer;
+end;
+
+{ the page of the document is as wide as the window, without margins, and tall enough for any text }
+procedure TRichView.FitViewer;
+var
+  pg: TPageSetup;
+  w: Integer;
+begin
+  if FZ <= 0 then Exit;
+  w := Max(120, Round(ClientWidth / FZ) - 16 - 12);
+  pg := FDoc.PageSetup;
+  if (pg.Width = w * 15) and (pg.MarginLeft = 0) and (pg.MarginRight = 0) and (pg.Height = 1000 * 15) then Exit;
+  pg.Width := w * 15;
+  pg.Height := 1000 * 15;
+  pg.MarginLeft := 0;
+  pg.MarginRight := 0;
+  pg.MarginTop := 0;
+  pg.MarginBottom := 0;
+  pg.Columns := 1;
+  FDoc.SetPageQuiet(pg);
+  FDirty := True;
+end;
+
+procedure TRichView.ViewerKey(var Key: Word; Shift: TShiftState);
+var
+  mx, step: Integer;
+begin
+  EnsureLayout;
+  mx := Max(0, TotalH - VH);
+  step := 40;
+  if ssCtrl in Shift then
+  begin
+    case Key of
+      VK_C: begin CopyToClipboard; Key := 0; end;
+      VK_A: begin SelectAll; Key := 0; end;
+      VK_HOME: begin FScrollY := 0; Key := 0; end;
+      VK_END: begin FScrollY := mx; Key := 0; end;
+    end;
+  end
+  else
+    case Key of
+      VK_UP: begin FScrollY := FScrollY - step; Key := 0; end;
+      VK_DOWN: begin FScrollY := FScrollY + step; Key := 0; end;
+      VK_PRIOR: begin FScrollY := FScrollY - (VH - step); Key := 0; end;
+      VK_NEXT: begin FScrollY := FScrollY + (VH - step); Key := 0; end;
+      VK_HOME: begin FScrollY := 0; Key := 0; end;
+      VK_END: begin FScrollY := mx; Key := 0; end;
+    end;
+  if Key = 0 then
+  begin
+    FScrollY := Max(0, Min(FScrollY, mx));
+    Redraw;
+  end;
+end;
+
+function TRichView.GetScrollFraction: Double;
+var
+  mx: Integer;
+begin
+  EnsureLayout;
+  mx := Max(0, TotalH - VH);
+  if mx = 0 then Result := 0 else Result := FScrollY / mx;
+end;
+
+procedure TRichView.SetScrollFraction(V: Double);
+var
+  mx: Integer;
+begin
+  EnsureLayout;
+  mx := Max(0, TotalH - VH);
+  FScrollY := Max(0, Min(mx, Round(Max(0.0, Min(1.0, V)) * mx)));
+  Redraw;
+end;
+
+procedure TRichView.ScrollToPara(Para: Integer);
+var
+  li: Integer;
+begin
+  if (Para < 0) or (Para >= FDoc.ParaCount) then Exit;
+  EnsureLayout;
+  li := LineIndexOf(DocPos(Para, 0));
+  FScrollY := Max(0, Min(LineTop(FLayout.Lines[li]), Max(0, TotalH - VH)));
   Redraw;
 end;
 
@@ -576,7 +683,7 @@ begin
   FCaret := FAnchor;
   FPendingValid := False;
   FTyping := False;
-  FScrollY := 0;
+  if FViewer then FitViewer else FScrollY := 0;
   FDirty := True;
   Redraw;
   StateChanged;
@@ -713,7 +820,7 @@ end;
 
 procedure TRichView.UpdateZ;
 begin
-  if FFlat then FZ := 1.0 else FZ := FZoom / 100 * Sc;
+  if FFlat and not FViewer then FZ := 1.0 else FZ := FZoom / 100 * Sc;
 end;
 
 function TRichView.Zs(v: Integer): Integer;
@@ -791,10 +898,19 @@ begin
 end;
 
 procedure TRichView.EnsureLayout;
+var
+  i: Integer;
 begin
   if not FDirty then Exit;
   FDirty := False;
   FLayout.Run;
+  if FViewer then
+  begin
+    FStripH := 0;
+    for i := 0 to High(FLayout.Lines) do
+      FStripH := Max(FStripH, FLayout.Lines[i].Y + FLayout.Lines[i].H);
+    Inc(FStripH, 16);
+  end;
   UpdateBar;
 end;
 
@@ -805,6 +921,7 @@ end;
 
 function TRichView.TotalH: Integer;
 begin
+  if FViewer then Exit(FStripH);
   Result := PageTop(FLayout.PageCount);
 end;
 
@@ -866,7 +983,7 @@ var
   total, th, ty: Integer;
 begin
   total := Zs(TotalH);
-  Result := (not FFlat) and (total > ClientHeight);
+  Result := ((not FFlat) or FViewer) and (total > ClientHeight);
   if not Result then Exit;
   th := Max(S_(36), ClientHeight * ClientHeight div total);
   ty := Zs(FScrollY) * (ClientHeight - th) div Max(1, total - ClientHeight);
@@ -919,6 +1036,7 @@ end;
 procedure TRichView.Resize;
 begin
   inherited Resize;
+  if FViewer then FitViewer;
   if not FDirty then UpdateBar;   { the layout is in page units and does not depend on the window size }
   Redraw;
 end;
@@ -3213,6 +3331,7 @@ var
   p, L0: TDocPos;
   L: TLine;
 begin
+  if FViewer then begin ViewerKey(Key, Shift); Exit; end;
   if FReadOnly then Exit;
   inherited KeyDown(Key, Shift);
   ext := ssShift in Shift;
@@ -3326,7 +3445,7 @@ begin
   inherited MouseDown(Button, Shift, X, Y);
   if not Focused then SetFocus;
   if (Button = mbRight) and FSpellOn and not FReadOnly then begin SpellMenuAt(X, Y); Exit; end;
-  if (Button <> mbLeft) or FReadOnly then Exit;
+  if (Button <> mbLeft) or (FReadOnly and not FViewer) then Exit;
   if ThumbRect(tr) and (X >= tr.Left - S_(4)) then
   begin
     FDragBar := True;
@@ -3346,6 +3465,18 @@ begin
   Y := Round(Y / FZ);
   FLastX := X;
   FLastY := Y;
+  if FViewer then
+  begin
+    pos := FDoc.Clamp(PosFromXY(X, Y));
+    if (not (ssShift in Shift)) and Assigned(FOnLink) and (FDoc.LinkAt(pos) <> '') then
+    begin
+      FOnLink(Self, FDoc.LinkAt(pos));
+      Exit;
+    end;
+    SetCaret(pos, ssShift in Shift);
+    FDragging := True;
+    Exit;
+  end;
   if (HandleAt(X, Y) < 0) and ColumnBorderAt(X, Y, FColTable, FColIndex) then
   begin
     FColProps := FDoc.TableProps(FColTable);
@@ -3453,7 +3584,7 @@ begin
     1, 2: Cursor := crSizeNESW;
   else
     if ColumnBorderAt(X, Y, tf, tc) then Cursor := crHSplit
-    else if (ssCtrl in Shift) and Assigned(FOnLink) and (FDoc.LinkAt(PosFromXY(X, Y)) <> '') then Cursor := crHandPoint   { Ctrl+click follows it }
+    else if ((ssCtrl in Shift) or FViewer) and Assigned(FOnLink) and (FDoc.LinkAt(PosFromXY(X, Y)) <> '') then Cursor := crHandPoint   { Ctrl+click follows it }
     else Cursor := crIBeam;
   end;
   if FDragging then
