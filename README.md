@@ -11,6 +11,9 @@ GPL-3.0-or-later.
 | uFlat | menu bar with drop-downs and shortcuts, tool buttons, combo box, pop-up list, list view, colour palette, status strip, tooltips |
 | uTabs | `TFlatTabs`, the strip of document tabs |
 | uGrid | `TFlatGrid`, a grid of cells for any rows-and-columns data (spreadsheet, database table, log), fed by a `TGridModel`: titles, frozen rows and columns, merged cells, styles, selection, mouse and keys, thin scroll bars, column and row sizing, cell editor, floating objects (charts, pictures) that are moved and sized with the mouse |
+| uRichView | `TRichView`, the page view of a `TRichDoc` (mkdoc): pages drawn into a BGRA bitmap, zoom, scrolling, caret and selection, typing and editing (or `ReadOnly`), tables, pictures, links, clipboard with HTML and RTF. Spell checking is not built in: the program sets the hooks of uViewSpell |
+| uViewSpell | the hooks (`ViewSpellRanges`, `ViewSpellSuggest` ...) through which the view asks for spell checking; nil means none |
+| uDocPreview | `TDocPreview`, a small read-only strip of a document (the preview of the Styles dialog) |
 | uLinkDlg | the hyperlink dialog (`LinkDialog`, `NormalizeUrl`) |
 
 ## Use
