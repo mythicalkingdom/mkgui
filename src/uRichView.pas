@@ -845,7 +845,8 @@ begin
   if v = FZoom then Exit;
   FZoom := v;
   UpdateZ;
-  UpdateBar;
+  if FViewer then FitViewer;
+  if not FDirty then UpdateBar;
   Redraw;
   StateChanged;
 end;
@@ -3642,7 +3643,7 @@ var
   z: Integer;
 begin
   EnsureLayout;
-  if (ssCtrl in Shift) and not FFlat then
+  if (ssCtrl in Shift) and ((not FFlat) or FViewer) then
   begin
     { Ctrl + wheel zooms }
     z := FZoom + (WheelDelta div 120) * 10;
