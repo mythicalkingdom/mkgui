@@ -86,11 +86,11 @@ type
     FOwnsDoc, FFlat, FReadOnly: Boolean;
     FViewer: Boolean;               { a viewer: see AttachViewer }
     FStripH: Integer;               { viewer: the height of the text, in layout pixels }
+    FLastX, FLastY: Integer;
     procedure FitViewer;
     procedure ViewerKey(var Key: Word; Shift: TShiftState);
     function GetScrollFraction: Double;
     procedure SetScrollFraction(V: Double);
-    FLastX, FLastY: Integer;
     procedure Redraw;
     procedure RenderBitmap;
     procedure BmpFont(B: TBGRABitmap; const a: TCharAttrs; Scale: Double = 1.0);
