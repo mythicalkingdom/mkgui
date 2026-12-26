@@ -185,6 +185,7 @@ type
     Cmd: Integer;
     Sep: Boolean;
     Check, Checked: Boolean;     { a check box item, and whether it is on }
+    Radio: Boolean;              { with Check: a round mark (one of several choices) instead of a box }
     VK: Word;
     Shift: TShiftState;
   end;
@@ -202,9 +203,11 @@ type
     FDropEntered: Boolean;
     FOnCommand: TFlatCommandEvent;
     FOnMenuOpen: TFlatMenuEvent;
+    FTarget: Integer;                    { the menu that AddItem and the others add to (the last one unless ClearMenu named one) }
     FSaveShown, FSaveAlert, FSaveHover: Boolean;     { the disk icon at the right end: shown, and drawn in the accent when there is something to save }
     FSaveRect: TRect;
     FOnSave: TNotifyEvent;
+    function Target: Integer;
     procedure SetSaveAlert(v: Boolean);
     procedure SetSaveShown(v: Boolean);
     procedure DoRedraw(Sender: TObject; B: TBGRABitmap);
@@ -225,6 +228,13 @@ type
     procedure AddItem(const Cap: string; Cmd: Integer; VK: Word = 0; Shift: TShiftState = []);
     procedure AddSep;
     procedure AddCheck(const Cap: string; Cmd: Integer);
+    { an item with the text of its shortcut as the program shows it (the program handles the key itself), and optionally a
+      check box (Kind 1) or a round choice mark (Kind 2) that is on or off }
+    procedure AddEntry(const Cap: string; Cmd: Integer; const KeyText: string = ''; Kind: Integer = 0; On: Boolean = False);
+    { empty a menu (OnMenuOpen can then build it again from the state of the program); Idx from 0 in the order of AddMenu }
+    procedure ClearMenu(Idx: Integer);
+    function IsOpen: Boolean;      { a menu is open }
+    procedure ShowMenu(Idx: Integer);      { open a menu as a click on its title does }
     procedure SetChecked(Cmd: Integer; v: Boolean);
     procedure SetCaption(Cmd: Integer; const Cap: string);
     { items that change while the program runs (a list of recent files): remove the entries (and separators) whose command
@@ -1126,6 +1136,7 @@ end;
 constructor TFlatMenuBar.Create(AOwner: TComponent);
 begin
   inherited Create(AOwner);
+  FTarget := -1;
   OnRedraw := @DoRedraw;
   OnMouseMove := @DoMove;
   OnMouseLeave := @DoLeave;
@@ -1145,8 +1156,14 @@ begin
   if FOpen <> -1 then begin FOpen := -1; DiscardBitmap; end;
 end;
 
+function TFlatMenuBar.Target: Integer;
+begin
+  if FTarget >= 0 then Result := FTarget else Result := High(FItems);
+end;
+
 procedure TFlatMenuBar.AddMenu(const Title: string; Key: Char);
 begin
+  FTarget := -1;
   SetLength(FTitles, Length(FTitles) + 1);
   FTitles[High(FTitles)] := Title;
   SetLength(FKeys, Length(FKeys) + 1);
@@ -1160,7 +1177,7 @@ procedure TFlatMenuBar.AddItem(const Cap: string; Cmd: Integer; VK: Word; Shift:
 var
   m, n: Integer;
 begin
-  m := High(FItems);
+  m := Target;
   n := Length(FItems[m]);
   SetLength(FItems[m], n + 1);
   FItems[m][n].Cap := Cap;
@@ -1171,11 +1188,39 @@ begin
   FItems[m][n].Sep := False;
 end;
 
+procedure TFlatMenuBar.AddEntry(const Cap: string; Cmd: Integer; const KeyText: string; Kind: Integer; On: Boolean);
+var
+  m, n: Integer;
+begin
+  AddItem(Cap, Cmd);
+  m := Target;
+  n := High(FItems[m]);
+  FItems[m][n].KeyText := KeyText;
+  FItems[m][n].Check := Kind > 0;
+  FItems[m][n].Radio := Kind = 2;
+  FItems[m][n].Checked := On;
+end;
+
+procedure TFlatMenuBar.ClearMenu(Idx: Integer);
+begin
+  if (Idx >= 0) and (Idx <= High(FItems)) then begin SetLength(FItems[Idx], 0); FTarget := Idx; end;
+end;
+
+procedure TFlatMenuBar.ShowMenu(Idx: Integer);
+begin
+  if (Idx >= 0) and (Idx <= High(FItems)) then OpenMenu(Idx);
+end;
+
+function TFlatMenuBar.IsOpen: Boolean;
+begin
+  Result := (FOpen >= 0) and FDrop.Visible;
+end;
+
 procedure TFlatMenuBar.AddSep;
 var
   m, n: Integer;
 begin
-  m := High(FItems);
+  m := Target;
   n := Length(FItems[m]);
   SetLength(FItems[m], n + 1);
   FItems[m][n] := Default(TMenuEntry);
@@ -1185,7 +1230,7 @@ end;
 procedure TFlatMenuBar.AddCheck(const Cap: string; Cmd: Integer);
 begin
   AddItem(Cap, Cmd);
-  FItems[High(FItems)][High(FItems[High(FItems)])].Check := True;
+  FItems[Target][High(FItems[Target])].Check := True;
 end;
 
 procedure TFlatMenuBar.SetChecked(Cmd: Integer; v: Boolean);
@@ -1549,9 +1594,17 @@ begin
     if e.Check then
     begin
       { a small box, filled with a tick when on }
-      B.Rectangle(x0 + S_(16), y + (ih - S_(14)) div 2, x0 + S_(30), y + (ih + S_(14)) div 2, Pix(Theme.Muted), dmSet);
-      if e.Checked then
-        B.FillRect(x0 + S_(19), y + (ih - S_(14)) div 2 + S_(3), x0 + S_(27), y + (ih + S_(14)) div 2 - S_(3), Pix(Theme.Accent), dmSet);
+      if e.Radio then
+      begin
+        B.EllipseAntialias(x0 + S_(23), y + ih / 2, S_(7), S_(7), Pix(Theme.Muted), 1);
+        if e.Checked then B.FillEllipseAntialias(x0 + S_(23), y + ih / 2, S_(4), S_(4), Pix(Theme.Accent));
+      end
+      else
+      begin
+        B.Rectangle(x0 + S_(16), y + (ih - S_(14)) div 2, x0 + S_(30), y + (ih + S_(14)) div 2, Pix(Theme.Muted), dmSet);
+        if e.Checked then
+          B.FillRect(x0 + S_(19), y + (ih - S_(14)) div 2 + S_(3), x0 + S_(27), y + (ih + S_(14)) div 2 - S_(3), Pix(Theme.Accent), dmSet);
+      end;
       B.FontHeight := S_(15);
       B.TextOut(x0 + S_(42), y + (ih - B.TextSize('Ag').cy) div 2, e.Cap, Pix(Theme.Text));
     end
