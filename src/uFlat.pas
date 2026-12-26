@@ -14,10 +14,16 @@ type
 
   { ---- pop-up list, used by the combo box and the menus ---- }
   TFlatPopup = class(TBGRAVirtualScreen)
+  private
+    FLeaveDelay: Integer;       { ms the mouse may be outside before it closes; 0 = closes at once }
+    FLeaveTimer: TTimer;
+    procedure LeaveExpired(Sender: TObject);
+    procedure CancelLeave;
   protected
     FEntered: Boolean;
     FHover: Integer;
     FOnClosed: TNotifyEvent;
+    procedure MouseEnter; override;
     procedure MouseLeave; override;
   public
     constructor Create(AOwner: TComponent); override;
@@ -400,14 +406,41 @@ begin
   FHover := -1;
 end;
 
+procedure TFlatPopup.MouseEnter;
+begin
+  inherited MouseEnter;
+  CancelLeave;
+end;
+
 procedure TFlatPopup.MouseLeave;
 begin
   inherited MouseLeave;
-  if FEntered then Close;
+  if not FEntered then Exit;
+  if FLeaveDelay <= 0 then begin Close; Exit; end;
+  if FLeaveTimer = nil then
+  begin
+    FLeaveTimer := TTimer.Create(Self);
+    FLeaveTimer.OnTimer := @LeaveExpired;
+  end;
+  { start the full delay again }
+  FLeaveTimer.Enabled := False;
+  FLeaveTimer.Interval := FLeaveDelay;
+  FLeaveTimer.Enabled := True;
+end;
+
+procedure TFlatPopup.LeaveExpired(Sender: TObject);
+begin
+  Close;
+end;
+
+procedure TFlatPopup.CancelLeave;
+begin
+  if FLeaveTimer <> nil then FLeaveTimer.Enabled := False;
 end;
 
 procedure TFlatPopup.Close;
 begin
+  CancelLeave;
   OpenPops.Remove(Self);
   FEntered := False;
   Visible := False;
@@ -1100,6 +1133,7 @@ begin
   FOpen := -1;
   FHover := -1;
   FDrop := TFlatPopup.Create(Self);
+  FDrop.FLeaveDelay := 400;     { a moment off the path to an item must not lose the menu }
   FDrop.OnRedraw := @DropRedraw;
   FDrop.OnMouseMove := @DropMove;
   FDrop.OnMouseUp := @DropUp;
@@ -1295,7 +1329,8 @@ begin
     DiscardBitmap;
   end;
   if h <> FHover then begin FHover := h; DiscardBitmap; end;
-  if (h >= 0) and (FOpen >= 0) and (h <> FOpen) then OpenMenu(h);
+  if (h >= 0) and (FOpen >= 0) and (h <> FOpen) then OpenMenu(h)
+  else if (h >= 0) and (h = FOpen) then FDrop.CancelLeave;     { back up on its own title }
 end;
 
 procedure TFlatMenuBar.DoLeave(Sender: TObject);
