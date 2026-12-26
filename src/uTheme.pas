@@ -11,6 +11,8 @@ uses
 type
   TTheme = record
     Bg, Panel, Text, Muted, Accent, AccentSoft, Line, Hover, Desk, Shadow: TColor;
+    Red: TColor;             { a warning or an error }
+    Mark: TColor;            { the background of a found word }
     SansName: string;
   end;
 
@@ -25,11 +27,22 @@ function PixA(C: TColor; Alpha: Byte): TBGRAPixel;
 function PickFont(const Wanted: array of string; const Fallback: string): string;
 procedure InitScale;
 procedure ApplyThemeColors(ADark: Boolean);
+{ the two palettes (SansName 'sans'), for a window that keeps its own TTheme: mkbible's dialogs are given one }
+function LightTheme: TTheme;
+function DarkTheme: TTheme;
 procedure StyleBtn(B: TBCButton; Accent: Boolean);
+procedure StyleBtn(B: TBCButton; const Th: TTheme; Accent: Boolean);
 
 { settings: ~/.config/<program>/<program>.ini, %LOCALAPPDATA%\<program>\<program>.ini; the program is the name of the executable,
-  so each program of the family keeps its own file (AppName can be set before the first use) }
+  so each program of the family keeps its own file (AppName can be set before the first use).
+  A program that keeps its settings elsewhere (mkbible: its own configuration file, shared with its other programs) sets
+  SettingsReader and SettingsWriter; GetSetting and PutSetting then use them and no .ini file is made. }
+type
+  TSettingsReader = function(const Key, Def: string): string;
+  TSettingsWriter = procedure(const Key, Value: string);
 var
+  SettingsReader: TSettingsReader = nil;
+  SettingsWriter: TSettingsWriter = nil;
   AppName: string = '';
   SettingsDir: string = '';        { where the settings file lives; '' the user's configuration folder (a test sets its own) }
 function GetSetting(const Key, Def: string): string;
@@ -66,46 +79,60 @@ begin
   Sc := Max(1.0, Screen.PixelsPerInch / 96);
 end;
 
+function LightTheme: TTheme;
+begin
+  Result.Bg := RGBToColor($FD, $FC, $F9);
+  Result.Panel := RGBToColor($F3, $F1, $EC);
+  Result.Text := RGBToColor($26, $26, $2B);
+  Result.Muted := RGBToColor($8B, $87, $7E);
+  Result.Accent := RGBToColor($3B, $5B, $C9);
+  Result.AccentSoft := RGBToColor($E3, $E9, $FB);
+  Result.Line := RGBToColor($E4, $E0, $D8);
+  Result.Hover := RGBToColor($EA, $E7, $E0);
+  Result.Desk := RGBToColor($DD, $DA, $D2);
+  Result.Shadow := RGBToColor($8A, $86, $7C);
+  Result.Red := RGBToColor($B0, $2A, $2A);
+  Result.Mark := RGBToColor($FF, $E8, $8A);
+  Result.SansName := 'sans';
+end;
+
+function DarkTheme: TTheme;
+begin
+  Result.Bg := RGBToColor($1B, $1C, $20);
+  Result.Panel := RGBToColor($23, $24, $29);
+  Result.Text := RGBToColor($DC, $DA, $D3);
+  Result.Muted := RGBToColor($86, $85, $80);
+  Result.Accent := RGBToColor($8C, $A8, $FF);
+  Result.AccentSoft := RGBToColor($2C, $34, $52);
+  Result.Line := RGBToColor($33, $34, $3A);
+  Result.Hover := RGBToColor($2C, $2D, $33);
+  Result.Desk := RGBToColor($2B, $2C, $31);
+  Result.Shadow := RGBToColor($0C, $0C, $0E);
+  Result.Red := RGBToColor($FF, $8A, $80);
+  Result.Mark := RGBToColor($6B, $5A, $10);
+  Result.SansName := 'sans';
+end;
+
 procedure ApplyThemeColors(ADark: Boolean);
 var
   sans: string;
 begin
   sans := PickFont(['Lato', 'Segoe UI', 'Cantarell', 'Noto Sans', 'DejaVu Sans', 'Arial'], 'sans');
   Dark := ADark;
-  if not ADark then
-  begin
-    Theme.Bg := RGBToColor($FD, $FC, $F9);
-    Theme.Panel := RGBToColor($F3, $F1, $EC);
-    Theme.Text := RGBToColor($26, $26, $2B);
-    Theme.Muted := RGBToColor($8B, $87, $7E);
-    Theme.Accent := RGBToColor($3B, $5B, $C9);
-    Theme.AccentSoft := RGBToColor($E3, $E9, $FB);
-    Theme.Line := RGBToColor($E4, $E0, $D8);
-    Theme.Hover := RGBToColor($EA, $E7, $E0);
-    Theme.Desk := RGBToColor($DD, $DA, $D2);
-    Theme.Shadow := RGBToColor($8A, $86, $7C);
-  end
-  else
-  begin
-    Theme.Bg := RGBToColor($1B, $1C, $20);
-    Theme.Panel := RGBToColor($23, $24, $29);
-    Theme.Text := RGBToColor($DC, $DA, $D3);
-    Theme.Muted := RGBToColor($86, $85, $80);
-    Theme.Accent := RGBToColor($8C, $A8, $FF);
-    Theme.AccentSoft := RGBToColor($2C, $34, $52);
-    Theme.Line := RGBToColor($33, $34, $3A);
-    Theme.Hover := RGBToColor($2C, $2D, $33);
-    Theme.Desk := RGBToColor($2B, $2C, $31);
-    Theme.Shadow := RGBToColor($0C, $0C, $0E);
-  end;
+  if ADark then Theme := DarkTheme else Theme := LightTheme;
   Theme.SansName := sans;
 end;
 
 procedure StyleBtn(B: TBCButton; Accent: Boolean);
+begin
+  StyleBtn(B, Theme, Accent);
+end;
+
+procedure StyleBtn(B: TBCButton; const Th: TTheme; Accent: Boolean);
 var
   c: TColor;
 begin
-  if B.Enabled then c := Theme.Text else c := Theme.Muted;
+  if B.Enabled then c := Th.Text else c := Th.Muted;
   B.Rounding.RoundX := S_(10);
   B.Rounding.RoundY := S_(10);
   B.StateNormal.Border.Style := bboNone;
@@ -114,15 +141,15 @@ begin
   B.StateNormal.Background.Style := bbsColor;
   B.StateHover.Background.Style := bbsColor;
   B.StateClicked.Background.Style := bbsColor;
-  if Accent then B.StateNormal.Background.Color := Theme.AccentSoft else B.StateNormal.Background.Color := Theme.Panel;
-  B.StateHover.Background.Color := Theme.Hover;
-  B.StateClicked.Background.Color := Theme.Line;
+  if Accent then B.StateNormal.Background.Color := Th.AccentSoft else B.StateNormal.Background.Color := Th.Panel;
+  B.StateHover.Background.Color := Th.Hover;
+  B.StateClicked.Background.Color := Th.Line;
   B.StateNormal.FontEx.Color := c;
   B.StateHover.FontEx.Color := c;
   B.StateClicked.FontEx.Color := c;
-  B.StateNormal.FontEx.Name := Theme.SansName;
-  B.StateHover.FontEx.Name := Theme.SansName;
-  B.StateClicked.FontEx.Name := Theme.SansName;
+  B.StateNormal.FontEx.Name := Th.SansName;
+  B.StateHover.FontEx.Name := Th.SansName;
+  B.StateClicked.FontEx.Name := Th.SansName;
   B.StateNormal.FontEx.Shadow := False;
   B.StateHover.FontEx.Shadow := False;
   B.StateClicked.FontEx.Shadow := False;
@@ -151,6 +178,7 @@ end;
 
 function GetSetting(const Key, Def: string): string;
 begin
+  if Assigned(SettingsReader) then Exit(SettingsReader(Key, Def));
   try
     IniFile;
     Result := IniFile.ReadString(AppName, Key, Def);
@@ -161,6 +189,7 @@ end;
 
 procedure PutSetting(const Key, Value: string);
 begin
+  if Assigned(SettingsWriter) then begin SettingsWriter(Key, Value); Exit; end;
   try
     IniFile;
     IniFile.WriteString(AppName, Key, Value);
