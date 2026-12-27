@@ -349,6 +349,9 @@ type
     { widens the column when the figure in the cell does not fit it; never narrows }
     procedure WidenForFigure(r, c: Integer);
     procedure AutoFitRow(r: Integer);
+    { what a double click on a border does: that column or row, or when it is one of the selected whole columns or
+      rows, all of those }
+    procedure AutoFitSelected(columns: Boolean; index: Integer);
     { what a double click on the fill handle does: fills down as far as the column beside goes }
     procedure FillToNeighbour;
     procedure SelectAll;
@@ -2566,7 +2569,7 @@ begin
       if FColSizing and (Abs(X - (FAllCols[k].Pos + FAllCols[k].Size)) <= Z(3)) then
       begin
         if Assigned(FOnSizeBegin) then FOnSizeBegin(Self);
-        FDrag := 2; FDragIndex := FCols[k].Index; FDragStart := X; FDragOrigin := FCols[k].Size;
+        FDrag := 2; FDragIndex := FAllCols[k].Index; FDragStart := X; FDragOrigin := FAllCols[k].Size;
         Exit;
       end;
     c := ColOf(X);
@@ -2586,7 +2589,7 @@ begin
       if FRowSizing and (Abs(Y - (FAllRows[k].Pos + FAllRows[k].Size)) <= Z(3)) then
       begin
         if Assigned(FOnSizeBegin) then FOnSizeBegin(Self);
-        FDrag := 3; FDragIndex := FRows[k].Index; FDragStart := Y; FDragOrigin := FRows[k].Size;
+        FDrag := 3; FDragIndex := FAllRows[k].Index; FDragStart := Y; FDragOrigin := FAllRows[k].Size;
         Exit;
       end;
     r := RowOf(Y);
@@ -3219,6 +3222,52 @@ begin
   Invalid;
 end;
 
+procedure TFlatGrid.AutoFitSelected(columns: Boolean; index: Integer);
+var
+  a, i, lr, lc, first, last: Integer;
+  sel: TRect;
+  among: Boolean;
+
+  { the columns or rows area a takes whole; False when it is not of whole ones }
+  function Whole(a: Integer): Boolean;
+  begin
+    sel := AreaAt(a);
+    if columns then
+    begin
+      Result := (sel.Top = 0) and (sel.Bottom >= FModel.RowCount - 1);
+      first := sel.Left; last := sel.Right;
+    end
+    else
+    begin
+      Result := (sel.Left = 0) and (sel.Right >= FModel.ColCount - 1);
+      first := sel.Top; last := sel.Bottom;
+    end;
+  end;
+
+begin
+  if FModel = nil then Exit;
+  among := False;
+  for a := 0 to AreaCount - 1 do
+    if Whole(a) and (index >= first) and (index <= last) then among := True;
+  if not among then
+  begin
+    if columns then AutoFitColumn(index) else AutoFitRow(index);
+    Exit;
+  end;
+  FModel.UsedExtent(lr, lc);
+  for a := 0 to AreaCount - 1 do
+    if Whole(a) then
+      { beyond the last filled one there is nothing to fit; hidden ones stay hidden }
+      if columns then
+      begin
+        for i := first to Min(last, lc) do
+          if FModel.ColWidth(i) > 0 then AutoFitColumn(i);
+      end
+      else
+        for i := first to Min(last, lr) do
+          if FModel.RowHeight(i) > 0 then AutoFitRow(i);
+end;
+
 procedure TFlatGrid.FillToNeighbour;
 var
   sel, dst: TRect;
@@ -3320,7 +3369,7 @@ begin
       if Abs(p.X - (FAllCols[k].Pos + FAllCols[k].Size)) <= Z(3) then
       begin
         FDrag := 0;
-        AutoFitColumn(FCols[k].Index);
+        AutoFitSelected(True, FAllCols[k].Index);
         Exit;
       end;
   if FShowRowTitles and FRowSizing and (p.X < FTitleW) and (p.Y >= FTitleH) then
@@ -3328,7 +3377,7 @@ begin
       if Abs(p.Y - (FAllRows[k].Pos + FAllRows[k].Size)) <= Z(3) then
       begin
         FDrag := 0;
-        AutoFitRow(FRows[k].Index);
+        AutoFitSelected(False, FAllRows[k].Index);
         Exit;
       end;
   if (p.X >= FTitleW) and (p.Y >= FTitleH) and (ObjectAt(p.X, p.Y) >= 0) then
